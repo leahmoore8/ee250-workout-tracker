@@ -250,3 +250,260 @@ configuration later. `--host`, `--port`, and `--topic` are client options.
 API reference: https://eclipse.dev/paho/clients/python/docs/
 Paho is pinned in requirements-mqtt.txt; matplotlib remains optional for plots.
 AI assistance: MQTT code and protocol tests were developed with OpenAI Codex.
+
+## December 4: real MPU6050 capture
+
+Firmware acquisition is reported hardware-verified by Leah and Firuz; real rep
+accuracy is not yet validated. Preserve GPIO 8/9 and the current firmware.
+`capture_serial.py` converts timestamp_ms to t_us and ax/ay/az/gx/gy/gz to the
+existing unit-labeled columns, with source=mpu6050. It does not subtract bias,
+resample, or invent labels. Original device timestamps are retained.
+
+Close idf.py monitor with Ctrl+] before capture. In the project directory:
+
+```sh
+python3 -m pip install -r host/requirements-serial.txt
+python3 host/capture_serial.py --list
+python3 host/capture_serial.py --port /dev/cu.YOUR_DEVICE --output data/real_curls_01.csv
+```
+
+Hold stationary until GO (five seconds of recorded data), perform exactly ten
+curls, hold still another five seconds, then Ctrl+C. The file saves on Ctrl+C;
+60 seconds is the default maximum. Keep the sensor orientation fixed relative
+to your wrist and record who performed the set and any deviations separately.
+No physical serial device was visible during initial Codex inspection.
+
+```sh
+python3 host/plot_imu.py data/real_curls_01.csv --output /tmp/real_curls_01.png
+python3 host/detect_reps.py data/real_curls_01.csv --axis gy_dps --plot /tmp/real_reps_01.png
+```
+
+The latter is an uncalibrated baseline, not a validated choice of axis/sign.
+Inspect all axes and the first stationary interval before tuning the detector.
+AI assistance: capture utility developed with OpenAI Codex.
+
+## Live local dashboard
+
+The dashboard subscribes to MQTT directly, so it replaces the terminal subscriber.
+No new dependencies beyond requirements-mqtt.txt. Run from the repository root.
+
+Terminal 1: keep the broker running (do not launch a second broker if already up):
+
+```sh
+$(brew --prefix mosquitto)/sbin/mosquitto -c host/mosquitto-local.conf
+```
+
+Terminal 2:
+
+```sh
+python3 host/dashboard.py
+```
+
+Open http://127.0.0.1:8000 and wait for WAITING / READY. Terminal 3:
+
+```sh
+python3 host/simulate_imu.py --sets 2 --output /tmp/dashboard_two_sets.csv
+python3 host/mqtt_workout.py publish --input /tmp/dashboard_two_sets.csv
+```
+
+If that CSV already exists, reuse it without regenerating. Add --speed 10 to
+the publisher for a fast check. Expected result: COMPLETE, 4,500 samples,
+20 total reps, two completed sets. Active-set reps reset to zero during rest;
+the completed rep counts remain in history. Metrics freeze at end of stream.
+New publishers with new session IDs can start another replay after COMPLETE.
+
+The dashboard's MQTT worker reuses Receiver and its per-sample reporter hook.
+A locked snapshot is polled by the browser every 200 ms. The gyroscope plot
+keeps a bounded, downsampled history; processing still sees every sample.
+The rest timer uses sensor time, never browser time. A five-second stream stall
+shows STALE and disconnects the subscriber. Broker loss or malformed messages
+show DISCONNECTED. Restart dashboard and publisher after either fault. Losing
+the HTTP server also shows DISCONNECTED in the browser and freezes values.
+Heart rate remains Not connected; no readiness estimate is fabricated.
+
+December 4 verification: synthetic MQTT/HTTP integration passed with 4,500
+samples, two sets and 20 reps. Stopping the publisher during rest produced
+STALE with the rest value frozen. Browser narrow-layout and stale-state checks
+passed. Real-sensor accuracy remains unverified. The UI uses the exact project
+palette. Server is localhost-only; no deployment or external services.
+AI assistance: dashboard and tests developed with OpenAI Codex.
+
+## Shared gyro calibration, axis, and direction settings
+
+All processing entry points now accept:
+
+- `--axis gx_dps|gy_dps|gz_dps` (default gy_dps)
+- `--sign 1|-1` (default 1)
+- `--gyro-bias GX GY GZ` in degrees/second (default 0 0 0)
+
+`processing_config.py` subtracts the measured stationary bias on all three
+axes, then selects and signs the rep-detection axis. Set/rest detection uses
+the magnitude of all three corrected axes. Raw CSV and MQTT measurements are
+never modified. Apply these options on the subscriber/dashboard, not publisher.
+The settings persist across new replay sessions in the running dashboard.
+
+Examples below demonstrate syntax only; these are NOT measured calibration:
+
+```sh
+python3 host/detect_reps.py data/real_curls_01.csv --axis gx_dps --sign -1 --gyro-bias 0 0 0
+python3 host/track_workout.py data/real_curls_01.csv --axis gx_dps --sign -1 --gyro-bias 0 0 0
+python3 host/replay_live.py data/real_curls_01.csv --axis gx_dps --sign -1 --gyro-bias 0 0 0
+python3 host/mqtt_workout.py subscribe --axis gx_dps --sign -1 --gyro-bias 0 0 0
+python3 host/dashboard.py --axis gx_dps --sign -1 --gyro-bias 0 0 0
+```
+
+Keep defaults for the existing synthetic demo. All settings are printed at
+startup; the dashboard footer exposes the active settings. No real calibration
+values are installed yet. Estimate offsets from a confirmed stationary interval
+of real data, select axis/sign from its motion, and validate on a separate set.
+Bias correction alone does not fix mounting changes, drift or partial-motion
+false positives. Detector thresholds/timing remain unchanged in this milestone.
+
+Verification: 26 tests passed including synthetic axis permutation, sign
+reversal and known biases through tracker, receiver and dashboard; defaults
+retain the existing behavior. This is software validation, not real-curl
+accuracy validation. AI-assisted development: OpenAI Codex.
+
+## Raw MAX30102 PPG milestone (December 4)
+
+Firmware now interleaves `PPG1,seq,read_us,red,ir,flags` rows with the unchanged
+seven-field IMU rows. Existing `capture_serial.py` ignores the tagged PPG rows;
+its IMU CSV schema and `workout/imu/v1` MQTT schema are unchanged. No PPG/BPM
+is sent over MQTT yet. OLED HR stays `--`.
+
+`seq` starts at zero after sensor initialization. Samples are red then IR,
+18-bit unsigned ADC counts, configured at 50 samples/s without averaging.
+`read_us` is the ESP32 FIFO read completion time; several samples in one batch
+share it. It is NOT an exact optical conversion timestamp. For waveform plots,
+use `(seq - first_seq)/50`; hardware sample-clock drift remains uncalibrated.
+Flags: bit 0 ambient-light cancellation overflow, bit 1 ADC full-scale clipping.
+Zero flags do not certify skin contact or a usable heartbeat. FIFO overflow,
+reset, or I2C failure stops PPG and emits `PPG_ERROR,...`; restart the firmware
+before a new recording. Sequence gaps stop the host capture.
+
+Close any serial monitor first; only one program can own the port. Record
+uncovered for 10 seconds, fingertip held gently and still over the optics for
+30 seconds, then uncovered for 10 seconds. Follow printed cues:
+
+```bash
+cd ~/esp/workout_tracker
+.venv/bin/python host/capture_ppg.py --port /dev/cu.usbmodem1101 --output data/ppg_contact_01.csv
+.venv/bin/python host/plot_ppg.py --input data/ppg_contact_01.csv --output data/ppg_contact_01.png
+```
+
+Capture also writes `data/ppg_contact_01_imu.csv` with the existing IMU schema.
+Do not run `capture_serial.py` simultaneously. Cues describe requested actions,
+not verified contact labels. The second plot subtracts a moving baseline only
+as a visual aid; contact transitions can cause large artifacts. This is not
+a validated pulse filter, BPM estimate, or readiness assessment. The final
+plot shows quality flags. Keep raw files for reviewing contact and motion.
+
+Register configuration follows [Analog Devices MAX30102 datasheet Rev 1](https://www.analog.com/media/en/technical-documentation/data-sheets/MAX30102.pdf):
+part ID 0xFF expected 0x15 (compatible-family identity, not unique authenticity),
+mode 0x03 red+IR, config 0x23 (4096 nA, 50 Hz, 411 us), LEDs 0x20 each
+(approximately 6.4 mA). No SpO2 estimation is implemented.
+
+## Offline PPG prototype and fault handling (December 5)
+
+No hardware is required for this explicitly synthetic demo:
+
+```bash
+.venv/bin/python host/simulate_ppg.py --output /tmp/ppg_demo.csv
+.venv/bin/python host/analyze_ppg.py --input /tmp/ppg_demo.csv --imu /tmp/ppg_demo_imu.csv --output /tmp/ppg_results.json
+```
+
+Choose new filenames on subsequent runs. The fixture includes a known 72 BPM
+waveform, uncovered periods, and IMU motion. It tests software behavior only.
+For real capture files use the same analyzer with the matching `_imu.csv` and
+`--gyro-bias 0.017 -4.811 -2.185` only if that calibration remains applicable.
+The analyzer requires continuous sequences and overlapping IMU timestamps.
+It processes 12-second windows every second; FIFO read timestamps approximate
+alignment and are not exact optical timestamps.
+
+The offline algorithm removes frequencies outside 0.65–3 Hz, discards one-second
+edges, finds separated peaks, and checks interval consistency and red/IR
+agreement. Provisional gates require ADC medians >=10000, IR AC/DC standard
+ deviation ratio 0.0005–0.05, channel correlation >=0.6, gyro norm <=12 deg/s,
+acceleration magnitude within 0.15 g of 1 g, and no sensor flags. These thresholds
+are uncalibrated heuristics. Periodic artifacts can still pass; contact is not
+proven by intensity. It is not a clinical monitor or readiness recommendation.
+
+JSON preserves source (`synthetic` or `max30102`), `validated:false`, and
+`candidate_unvalidated` for estimates. Rejected windows have `bpm:null` (display
+as `--`) with a reason. No estimates are wired into MQTT, dashboard, or OLED yet.
+The FFT filter is offline and must not be presented as a causal live algorithm.
+
+IMU/setup failures now emit `IMU_ERROR,...` once per second and halt acquisition
+without rebooting; restart is required after checking connections. No automatic
+retry conceals missing samples. PPG errors continue to disable only PPG.
+Both host capture tools stop on IMU faults/reset banners; PPG capture also stops
+on PPG faults. Errors return nonzero even if partial rows were saved. Partial
+files remain diagnostic evidence, not a successful complete recording. OLED
+may retain its last screen when acquisition stops; it is not a health indicator.
+Hardware fault injection and stable combined acquisition remain unverified.
+
+## Live laptop pipeline and one-command launcher (December 5)
+
+From the repository root, close earlier broker/dashboard processes first:
+
+```bash
+# Hardware-free 60-second PPG quality demo (all measurements labeled synthetic):
+.venv/bin/python host/run_workout.py --demo
+
+# Connected ESP32, after flashing the new firmware and checking hardware:
+.venv/bin/python host/run_workout.py --port /dev/cu.usbmodem1101 --axis gx_dps --gyro-bias 0.017 -4.811 -2.185
+```
+
+Open http://127.0.0.1:8000. Ctrl+C stops only the processes this launcher started.
+Ports already occupied cause an error; alternatively choose `--mqtt-port 1884
+--web-port 8001`. The launcher waits for broker connection and dashboard
+subscription before starting the bridge. The synthetic demo exercises HR/contact/
+motion handling, not a complete curl workout. Existing workout replay remains
+available for the rep/set demonstration. Demo bias is always zero. Real calibration
+values above must be rechecked if mounting or sensor conditions change.
+
+Flow: USB serial -> `serial_bridge.py` -> MQTT `workout/imu/v1` -> dashboard's
+existing workout tracker -> MQTT `workout/display/v1` -> bridge -> USB -> OLED.
+The bridge is the sole serial-port owner; do not run capture or monitor alongside
+it. It currently streams, not records; use the capture tools separately when
+collecting calibration files. No rep-count algorithm was added to firmware.
+
+Additive MQTT v1 extensions: sample objects may contain `hr` with `bpm` (number
+or null), `status`, and `validated:false`; old recordings/publishers omit it and
+show HR unavailable. `type:fault` terminates acquisition without completing an
+active set. The display topic contains version/session/seq/source/state/set/reps/
+rest; it is QoS 1, not retained. The bridge checks session and sequence freshness.
+Legacy sample/end messages and IMU CSV columns remain unchanged.
+
+`LivePPG` keeps bounded trailing windows (12 seconds, estimate once per second)
+and uses the offline experimental filter inside each completed window. This is
+a delayed rolling-window estimate, not a sample-by-sample causal filter. Motion,
+contact loss and sensor flags clear candidate HR immediately; missing PPG clears
+it after 100 ms. Missing/poorly aligned IMU prevents estimation. Dashboard BPM is
+always labeled experimental/unvalidated, including real input; no readiness
+recommendation is produced. On stale/disconnected/complete streams HR is `--`.
+
+OLED commands are bounded newline records:
+`DISPLAY1,EXERCISING|RECOVERING|WAITING|OFFLINE,set,reps,rest_seconds,0,test`.
+Firmware accepts HR=0 only (rendered `--`) until real validation. Synthetic
+metrics carry TEST. USB input is nonblocking, bounded to 96 bytes each loop;
+frame refresh begins at most every two seconds and uses existing 16-byte slices.
+After five seconds without valid commands the OLED requests HOST OFFLINE;
+allow approximately 1.3 seconds for frame transmission. Sensor faults request
+SENSOR FAULT; a broken shared bus may prevent any screen update. Local CSV-only
+acquisition still works but will show HOST OFFLINE because no metrics are sent.
+
+Reconnect policy is explicit: after a bridge/sensor/broker fault, stop and restart
+the launcher for a fresh session. No silent joining of workouts across gaps.
+The dashboard shows final values only for completed replay, or labels frozen
+values stale/disconnected. A lost dashboard heartbeat triggers OLED timeout.
+
+Software verification uses real local Mosquitto and HTTP with synthetic PPG, and
+an emulated serial port for bidirectional commands and injected faults. This does
+not verify ESP32 USB receive behavior, physical OLED rendering, bus stability,
+or real HR accuracy. Build and flash this firmware when hardware is available,
+then verify these in order: stable IMU + PPG; raw contact recording; candidate HR;
+reps/sets on OLED; unplug and sensor-fault behavior. Repeated hardware IMU errors
+remain unresolved by these software changes.
+
+The live idle/moving OLED state is WAITING, not a next-set readiness recommendation.

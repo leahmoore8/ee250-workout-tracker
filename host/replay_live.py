@@ -3,6 +3,7 @@
 AI assistance: Developed with OpenAI Codex; review and acknowledge in write-up.
 """
 import argparse
+from processing_config import ProcessingConfig, add_arguments, from_args
 import math
 from pathlib import Path
 import time
@@ -62,7 +63,13 @@ def main():
     parser.add_argument('input', type=Path)
     parser.add_argument('--speed', type=float, default=1.0,
                         help='Playback multiplier; default 1 (real time), 10 for a quick run')
+    add_arguments(parser)
     args = parser.parse_args()
+    try:
+        config = from_args(args)
+    except ValueError as exc:
+        parser.error(str(exc))
+    print("Processing: " + config.label, flush=True)
     if not math.isfinite(args.speed) or args.speed <= 0:
         parser.error('--speed must be positive and finite')
     try:
@@ -72,7 +79,7 @@ def main():
     print('CSV playback | source: ' + ', '.join(sorted(sources)), flush=True)
     print(f'{len(times)} samples | {args.speed:g}x speed | approximately {(times[-1]-times[0])/args.speed:.1f}s wall time', flush=True)
     print('Event times are recording seconds. Ctrl+C stops playback.', flush=True)
-    tracker = WorkoutTracker()
+    tracker = WorkoutTracker(config)
     reporter = EventReporter(lambda message: print(message, flush=True))
     started = time.monotonic()
     processed = 0

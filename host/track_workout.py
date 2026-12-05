@@ -3,6 +3,7 @@
 AI assistance: Developed with OpenAI Codex; review and acknowledge in write-up.
 """
 import argparse
+from processing_config import ProcessingConfig, add_arguments, from_args
 import math
 from pathlib import Path
 from detect_reps import RepDetector
@@ -15,7 +16,8 @@ class WorkoutTracker:
     Uses all three gyro axes for inactivity, selected y axis for reps.
     Thresholds are provisional. Low rotation does not prove physiological rest.
     """
-    def __init__(self):
+    def __init__(self, config=None):
+        self.config = config or ProcessingConfig()
         self.detector = RepDetector()
         self.state = 'IDLE'
         self.previous = None
@@ -37,7 +39,8 @@ class WorkoutTracker:
             self.state = 'UNKNOWN'
             self.quiet_since = self.rest_since = None
         self.previous = t
-        filtered, rep = self.detector.update(t, gy)
+        gx, gy, gz = self.config.correct(gx, gy, gz)
+        filtered, rep = self.detector.update(t, self.config.select((gx, gy, gz)))
         quiet = math.sqrt(gx*gx + gy*gy + gz*gz) < 8
         if quiet:
             if self.quiet_since is None:
@@ -74,14 +77,14 @@ class WorkoutTracker:
                     set_number=self.active['number'] if self.active else len(self.sets), rep=rep)
 
 
-def replay(times, signals):
-    tracker = WorkoutTracker()
+def replay(times, signals, config=None):
+    tracker = WorkoutTracker(config)
     rows = [tracker.update(t, signals['gx_dps'][i], signals['gy_dps'][i], signals['gz_dps'][i])
             for i, t in enumerate(times)]
     return tracker, rows
 
 
-def save_plot(rows, sources, path):
+def save_plot(rows, sources, path, config=None):
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -90,7 +93,8 @@ def save_plot(rows, sources, path):
     fig, axes = plt.subplots(4, 1, figsize=(12, 10), sharex=True)
     t = [r['t'] for r in rows]
     axes[0].plot(t, [r['filtered'] for r in rows], color=PURPLE)
-    axes[0].set_ylabel('Gyroscope y (deg/s)')
+    axes[0].set_ylabel('Corrected gyro (deg/s)')
+    axes[0].set_title((config or ProcessingConfig()).label, fontsize=10)
     for r in rows:
         if r['rep']:
             axes[0].axvline(r['t'], color=CORAL, linestyle='--', linewidth=0.7)
@@ -125,12 +129,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('input', type=Path)
     parser.add_argument('--plot', type=Path)
+    add_arguments(parser)
     args = parser.parse_args()
     try:
+        config = from_args(args)
+    except ValueError as exc:
+        parser.error(str(exc))
+    print("Processing: " + config.label, flush=True)
+    try:
         times, signals, sources, _ = load_samples(args.input)
-        tracker, rows = replay(times, signals)
+        tracker, rows = replay(times, signals, config)
         if args.plot:
-            save_plot(rows, sources, args.plot)
+            save_plot(rows, sources, args.plot, config)
     except (ValueError, OSError, ImportError) as exc:
         parser.error(str(exc))
     print('Source: ' + ', '.join(sorted(sources)))

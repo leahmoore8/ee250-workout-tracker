@@ -1,0 +1,164 @@
+"""Local MQTT workout dashboard. AI-assisted development: OpenAI Codex."""
+import argparse
+from processing_config import ProcessingConfig, add_arguments, from_args
+from collections import deque
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import math
+from pathlib import Path
+import queue
+import threading
+import time
+from mqtt_workout import Receiver, connect, decode, TOPIC
+
+
+class State:
+    def __init__(self, config=None):
+        self.config = config or ProcessingConfig()
+        self.lock = threading.RLock()
+        self.status, self.detail = 'CONNECTING', 'Connecting to broker…'
+        self.reset()
+
+    def reset(self):
+        self.receiver = Receiver(lambda text: None, self.config)
+        self.receiver.reporter = self  # Reuse Receiver's existing per-sample callback.
+        self.row = {}
+        self.history = deque(maxlen=250)
+        self.arrived = None
+        self.hr = dict(bpm=None,status='unavailable',validated=False)
+
+    def update(self, row, tracker):
+        self.row = row
+        if not self.history or row['t']-self.history[-1][0] >= .099:
+            self.history.append([row['t'], row['filtered']])
+
+    def accept(self, data, now):
+        with self.lock:
+            if self.status == 'COMPLETE' and data['session'] != self.receiver.session:
+                if data['seq'] != 0 or data['type'] != 'sample':
+                    raise ValueError('New replay must start at sample zero')
+                self.reset()
+            before = self.receiver.expected
+            done = self.receiver.accept(data)
+            if before != self.receiver.expected:
+                hr=data.get('hr',dict(bpm=None,status='unavailable',validated=False))
+                bpm=hr.get('bpm') if isinstance(hr,dict) else None
+                if not isinstance(hr,dict) or (bpm is not None and (type(bpm) not in (int,float) or not math.isfinite(bpm) or not 40<=bpm<=180)):
+                    raise ValueError('Invalid HR payload')
+                self.hr=dict(bpm=bpm,status=str(hr.get('status','unavailable'))[:80],validated=False)
+                self.arrived = now
+                self.status, self.detail = 'LIVE', 'Receiving measurements through MQTT.'
+            if done:
+                self.status, self.detail = 'COMPLETE', 'Replay finished. Final values are frozen. You can start another publisher.'
+
+    def stale(self, now):
+        with self.lock:
+            if self.status == 'LIVE' and now-self.arrived > 5:
+                self.status, self.detail = 'STALE', 'No new samples for 5 seconds. Values frozen; restart dashboard and publisher.'
+                return True
+            return False
+
+    def disconnect(self, reason):
+        with self.lock:
+            self.status, self.detail = 'DISCONNECTED', reason
+
+    def snapshot(self):
+        with self.lock:
+            r, row = self.receiver, self.row
+            sets = [dict(s) for s in r.tracker.sets]
+            return dict(hr=self.hr if self.status=='LIVE' else dict(bpm=None,status='unavailable',validated=False), processing=self.config.label, status=self.status, detail=self.detail, source=r.source,
+                        samples=r.expected, current_set=row.get('set_number', 0),
+                        reps=row.get('reps', 0), completed_sets=row.get('completed_sets', 0),
+                        total_reps=sum(s['reps'] for s in sets)+(r.tracker.active['reps'] if r.tracker.active else 0),
+                        workout_state=row.get('state', 'IDLE'), rest_s=row.get('rest_s', 0),
+                        elapsed_s=row.get('t', 0), history=list(self.history), sets=sets)
+
+
+def worker(args, state, stop):
+    client = None
+    try:
+        client, failed, inbox = connect(args, subscribe=True)
+        with state.lock:
+            state.status, state.detail = 'WAITING', 'Subscribed. Start the CSV publisher when ready.'
+        print('READY: subscribed to MQTT. Start publisher now.', flush=True)
+        while not stop.is_set():
+            if failed.is_set():
+                raise RuntimeError('Broker disconnected or queue overflowed. Restart dashboard and publisher.')
+            try:
+                payload = inbox.get(timeout=.2)
+            except queue.Empty:
+                if state.stale(time.monotonic()):
+                    break
+                continue
+            state.accept(decode(payload), time.monotonic())
+            now=time.monotonic()
+            if now-getattr(state,'last_display',0)>=2:
+                snap=state.snapshot(); state.last_display=now
+                mode={'EXERCISING':'EXERCISING','RESTING':'RECOVERING'}.get(snap['workout_state'],'WAITING')
+                if snap['status']!='LIVE': mode='OFFLINE'
+                message=dict(version=1,session=state.receiver.session,seq=state.receiver.expected,source=snap['source'],state=mode,
+                             set=min(99,snap['current_set']),reps=min(99,snap['reps']),rest=min(5999,max(0,int(snap['rest_s']))))
+                info=client.publish('workout/display/v1',json.dumps(message),qos=1,retain=False)
+                if info.rc: raise RuntimeError('Display publish failed')
+    except (OSError, ValueError, RuntimeError, ImportError) as exc:
+        state.disconnect(str(exc))
+    finally:
+        if client:
+            client.disconnect()
+            client.loop_stop()
+
+
+def handler(state):
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == '/api/state':
+                body, content = json.dumps(state.snapshot(), allow_nan=False).encode(), 'application/json'
+            elif self.path == '/':
+                body, content = Path(__file__).with_name('dashboard.html').read_bytes(), 'text/html; charset=utf-8'
+            else:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', content)
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            self.wfile.write(body)
+        def log_message(self, *args):
+            pass
+    return Handler
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--host', default='127.0.0.1', help='MQTT broker')
+    parser.add_argument('--port', type=int, default=1883, help='MQTT port')
+    parser.add_argument('--topic', default=TOPIC)
+    parser.add_argument('--web-port', type=int, default=8000)
+    add_arguments(parser)
+    args = parser.parse_args()
+    try:
+        config = from_args(args)
+    except ValueError as exc:
+        parser.error(str(exc))
+    print("Processing: " + config.label, flush=True)
+    state, stop = State(config), threading.Event()
+    try:
+        server = ThreadingHTTPServer(('127.0.0.1', args.web_port), handler(state))
+    except OSError as exc:
+        parser.exit(1, f'Cannot start dashboard: {exc}\n')
+    thread = threading.Thread(target=worker, args=(args, state, stop), daemon=True)
+    thread.start()
+    print(f'Open http://127.0.0.1:{args.web_port}', flush=True)
+    try:
+        server.serve_forever(poll_interval=.2)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stop.set()
+        server.server_close()
+        thread.join(timeout=7)
+
+
+if __name__ == '__main__':
+    main()

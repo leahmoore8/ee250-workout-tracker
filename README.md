@@ -160,3 +160,97 @@ ChatGPT and OpenAI Codex have been used to assist with project planning, softwar
 5. Complete the recovery algorithm and dashboard.
 
 **Final submission deadline: December 7, 2026.**
+## OLED bring-up — December 4 (static display verified)
+
+Added `main/oled.c` / `oled.h` on the existing GPIO 8/9 I2C bus, address 0x3C.
+Photos show board marking GME12864-11-12-13, V3.22, with the 0x3C address
+jumper selected. Current initialization remains provisional SSD1306 128x64;
+the shared board marking alone does not identify the controller conclusively.
+Static test requests WORKOUT TRACKER, SYSTEM READY, HR: --.
+
+Built and flashed with ESP-IDF v6.0.2 using a separate build directory because
+the existing build cache used a different Python interpreter. Initial test
+showed blue random pixels and failed frame transfers. The 5 ms transaction
+timeout converted to zero ticks at CONFIG_FREERTOS_HZ=100. Changed it to 20 ms;
+probe, initialization, and the complete 1024-byte frame now succeed in the
+hardware serial log. User subsequently confirmed readable WORKOUT TRACKER / SYSTEM READY text.
+The static OLED and IMU acquisition are verified together; dynamic host metrics
+remain unconnected.
+
+IMU CSV format remains unchanged. The corrected firmware captured 382 samples
+with min/median/max intervals 15/20/20 ms, including the OLED frame transfer.
+This verifies successful bus transfers alongside approximately 50 Hz acquisition;
+it does not yet verify the physical display layout or real workout metrics.
+
+The app task owns both peripherals, so there are no concurrent I2C callers.
+`oled_service()` attempts one 16-byte chunk per IMU iteration (64 chunks/frame,
+about 1.28 seconds), with bounded transfer timeouts and three consecutive-failure
+cutoff. OLED failure disables display writes. A physical bus stuck low can still
+affect the MPU6050; software cannot isolate a shared-wire electrical fault.
+`oled_show_metrics()` renders exercise/recovery/ready layouts from caller-supplied
+metrics, returns busy while a frame is in progress, and marks test data TEST.
+No host metrics are wired into firmware yet. Future MQTT callbacks should queue
+snapshots for the app task, not call the display API concurrently.
+
+AI assistance: OLED module and integration developed with OpenAI Codex.
+Commit checkpoint recommended only after readable text and simultaneous IMU
+sampling are verified; no commit or push has been performed.
+
+## MAX30102 raw acquisition — December 4 (hardware check pending)
+
+Added modular `main/max30102.c` / `.h` on the existing I2C bus, with part-ID
+check, reset, configuration readback, and bounded FIFO reads. All sensor and
+OLED bus operations stay in the app task; no second bus or concurrent caller.
+Up to four red/IR samples are drained per 20 ms iteration. Normal transfers
+are short; a failed transaction may still delay one IMU iteration by its bounded
+20 ms timeout. PPG failures stop its acquisition without aborting the IMU loop.
+
+Host capture saves raw red/IR plus an accompanying compatible IMU CSV.
+See `host/README.md` for schema, timestamps, quality flags, and contact-test cues.
+Build passed and flash hashes verified. All 28 host tests passed. First serial
+checks after flashing produced boot output only, then no samples; a full power
+restart has been requested. MAX30102 identity, raw readings, and concurrent
+sampling rate are NOT yet verified on this firmware. Do not claim heart-rate
+or recovery monitoring works. BPM, contact/motion rejection, MQTT HR, and OLED
+HR integration intentionally await the raw contact test; HR remains unavailable.
+
+AI assistance: raw PPG driver, capture/plot tools, tests and documentation were
+developed with OpenAI Codex. Keep the physical-test evidence with the project.
+
+### PPG hardware follow-up after power restart
+
+MAX30102 returned revision 0x03 / part ID 0x15, passed configuration readback,
+and produced real red/IR FIFO samples. OLED remained readable per the user.
+However, two serial observations showed repeated MPU6050 I2C
+ESP_ERR_INVALID_RESPONSE failures (both register writes and sample reads).
+The existing ESP_ERROR_CHECK behavior resets the board on these failures.
+A subsequent 15-second observation contained 21 abort messages and multiple
+sequence/timebase resets; it is NOT a continuous 50 Hz recording. Short intact
+segments have 20 ms median IMU spacing, which does not establish stable combined
+operation. No BPM estimate should be made from these fragmented recordings.
+Physical connection/power inspection and a clean repeat are required; the cause
+has not been established. Logs: /private/tmp/ppg-power-restart.log and
+/private/tmp/ppg-stability.log (temporary diagnostic evidence).
+
+## Laptop integration milestone — December 5
+
+Implemented `host/run_workout.py` for a hardware-free demo or live serial bridge,
+rolling experimental HR quality/status, dashboard HR, and MQTT-to-USB OLED
+commands. Firmware includes bounded USB input and host-offline/sensor-fault
+screens. Physical OLED HR remains unavailable until real validation. See
+`host/README.md` for launch commands, schema additions, restart policy, and
+limitations. This firmware is built but has not been flashed/tested on hardware.
+The last physical shared-bus communication failures are still unresolved.
+
+## System diagrams
+
+- [Visual overview (PDF)](docs/workout_tracker_system_diagram.pdf)
+- [Visual overview (PNG)](docs/workout_tracker_system_diagram.png)
+- [Editable overview (SVG)](docs/workout_tracker_system_diagram.svg)
+- [Detailed architecture (PDF)](docs/workout_tracker_system_diagram_detailed.pdf)
+
+Both diagrams distinguish the implemented laptop workflow from pending hardware
+validation. The raw capture files `real_curls_01.csv`, `real_squats_01.csv`, and
+`real_squats_02.csv` contain headers only, not successful recordings; they are
+retained as capture-attempt artifacts. `real_curls_02.csv` contains the real
+calibration recording described in `data/validation_results.md`.

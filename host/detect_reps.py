@@ -5,6 +5,7 @@ AI assistance: Developed with OpenAI Codex; review and understand the code
 and acknowledge assistance in the project write-up.
 """
 import argparse
+from processing_config import ProcessingConfig, add_arguments, from_args
 import math
 from pathlib import Path
 from plot_imu import load_samples
@@ -92,7 +93,7 @@ def save_plot(times, raw, filtered, events, sources, axis, path):
     from plot_style import apply_style, CORAL, PINK, PURPLE, MUTED
     apply_style(plt)
     fig, ax = plt.subplots(figsize=(12, 5))
-    ax.plot(times, raw, color=PINK, linewidth=1.2, label='Raw')
+    ax.plot(times, raw, color=PINK, linewidth=1.2, label='Corrected input')
     ax.plot(times, filtered, color=PURPLE, linewidth=1.6, label='Filtered')
     for level in (20, -20, -8):
         ax.axhline(level, color=MUTED, linestyle=':', linewidth=0.8)
@@ -113,14 +114,20 @@ def save_plot(times, raw, filtered, events, sources, axis, path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('input', type=Path)
-    parser.add_argument('--axis', choices=('gx_dps', 'gy_dps', 'gz_dps'), default='gy_dps')
     parser.add_argument('--plot', type=Path, help='Optional new PNG path (requires matplotlib)')
+    add_arguments(parser)
     args = parser.parse_args()
     try:
+        config = from_args(args)
+    except ValueError as exc:
+        parser.error(str(exc))
+    print("Processing: " + config.label, flush=True)
+    try:
         times, signals, sources, _ = load_samples(args.input)
-        filtered, events = process(times, signals[args.axis])
+        values = [config.select(config.correct(*v)) for v in zip(signals['gx_dps'], signals['gy_dps'], signals['gz_dps'])]
+        filtered, events = process(times, values)
         if args.plot:
-            save_plot(times, signals[args.axis], filtered, events, sources, args.axis, args.plot)
+            save_plot(times, values, filtered, events, sources, config.label, args.plot)
     except (OSError, ValueError, ImportError) as exc:
         parser.error(str(exc))
     print(f'Source: {", ".join(sorted(sources))} | axis: {args.axis}')

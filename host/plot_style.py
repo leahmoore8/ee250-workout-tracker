@@ -1,6 +1,3 @@
-"""Exact six circular swatches from Leah's screenshot, converted to sRGB.
-AI assistance: Developed with OpenAI Codex.
-"""
 CORAL = '#ff7651'
 ROSE = '#f25d71'
 PINK = '#d2528d'

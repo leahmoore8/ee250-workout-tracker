@@ -3,6 +3,7 @@
 AI assistance: Developed with OpenAI Codex; review and acknowledge in write-up.
 """
 import argparse
+from processing_config import ProcessingConfig, add_arguments, from_args
 import json
 import math
 from pathlib import Path
@@ -27,7 +28,7 @@ def decode(payload):
     for key in ('session', 'source'):
         if not isinstance(data.get(key), str) or not 1 <= len(data[key]) <= 128:
             raise ValueError(f'Invalid {key}')
-    if data.get('type') not in ('sample', 'end'):
+    if data.get('type') not in ('sample', 'end', 'fault'):
         raise ValueError('Unknown message type')
     if type(data.get('seq')) is not int or data['seq'] < 0:
         raise ValueError('Invalid sequence number')
@@ -43,13 +44,13 @@ def decode(payload):
 
 class Receiver:
     """Single-session receiver. Ignore duplicates; abort on loss/reordering."""
-    def __init__(self, emit=print):
+    def __init__(self, emit=print, config=None):
         self.session = None
         self.source = None
         self.expected = 0
         self.last_time = None
         self.first_time = None
-        self.tracker = WorkoutTracker()
+        self.tracker = WorkoutTracker(config)
         self.reporter = EventReporter(emit)
         self.emit = emit
 
@@ -61,6 +62,8 @@ class Receiver:
             self.emit(f"Session {self.session} | source: {self.source}")
         if data['session'] != self.session or data['source'] != self.source:
             raise ValueError('Another session/source arrived; use one publisher')
+        if data['type'] == 'fault':
+            raise ValueError('Acquisition fault: ' + str(data.get('reason', 'unknown')))
         if data['seq'] < self.expected:
             return False  # QoS 1 can redeliver a sample.
         if data['seq'] != self.expected:
@@ -89,6 +92,7 @@ def connect(args, subscribe=False):
     import paho.mqtt.client as mqtt
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2,
                          client_id='workout-' + uuid.uuid4().hex[:12], reconnect_on_failure=False)
+    client.max_queued_messages_set(250)
     ready = threading.Event()
     failed = threading.Event()
     inbox = queue.Queue(maxsize=10000)
@@ -162,7 +166,7 @@ def publish(args):
 
 def subscribe(args):
     client, failed, inbox = connect(args, subscribe=True)
-    receiver = Receiver(lambda message: print(message, flush=True))
+    receiver = Receiver(lambda message: print(message, flush=True), from_args(args))
     print(f'READY: subscribed to {args.topic}; start publisher now. Ctrl+C exits.', flush=True)
     last_arrival = None
     try:
@@ -191,9 +195,17 @@ def main():
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=1883)
     parser.add_argument('--topic', default=TOPIC)
+    add_arguments(parser)
     args = parser.parse_args()
+    try:
+        config = from_args(args)
+    except ValueError as exc:
+        parser.error(str(exc))
+    print("Processing: " + config.label, flush=True)
     if not math.isfinite(args.speed) or args.speed <= 0:
         parser.error('--speed must be finite and positive')
+    if args.mode == 'publish' and config != ProcessingConfig():
+        parser.error('Apply processing settings to subscriber/dashboard, not publisher; MQTT carries raw data')
     if args.mode == 'publish' and args.input is None:
         parser.error('publish requires --input CSV_PATH')
     if not args.topic or any(c in args.topic for c in '+#\x00'):
