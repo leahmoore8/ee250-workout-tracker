@@ -10,6 +10,14 @@ def main():
     p.add_argument('--mqtt-port',type=int,default=1883);p.add_argument('--web-port',type=int,default=8000)
     p.add_argument('--axis',default='gx_dps',choices=('gx_dps','gy_dps','gz_dps'))
     p.add_argument('--gyro-bias',type=float,nargs=3,default=(0,0,0))
+    p.add_argument('--stationary-baseline',action='store_true',help='Learn a frozen per-pose acceleration reference after 5 stationary seconds; PPG only')
+    p.add_argument('--oled-hr',action='store_true')
+    p.add_argument('--display',choices=('read-only','auto'),default='read-only')
+    p.add_argument('--record-prefix',type=Path)
+    p.add_argument('--seconds',type=float)
+    p.add_argument('--ppg-policy',choices=('strict','clean-tail'),default='strict')
+    p.add_argument('--accel-scale',type=float,default=1.0)
+    p.add_argument('--exercise',choices=('curls','squats'),default='curls')
     a=p.parse_args(); root=Path(__file__).resolve().parent
     broker=shutil.which('mosquitto') or '/opt/homebrew/opt/mosquitto/sbin/mosquitto'
     if not Path(broker).exists(): p.error('Mosquitto is not installed')
@@ -43,6 +51,11 @@ def main():
                 if time.monotonic()>deadline:raise RuntimeError('Dashboard subscription did not become ready')
                 time.sleep(.1)
             args=[sys.executable,str(root/'serial_bridge.py'),'--mqtt-port',str(a.mqtt_port),'--gyro-bias',*bias]
+            args+=['--ppg-policy',a.ppg_policy,'--display',a.display,'--accel-scale',str(1 if a.demo else a.accel_scale),'--exercise',a.exercise]
+            if a.stationary_baseline:args+=['--stationary-baseline']
+            if a.oled_hr:args+=['--oled-hr']
+            if a.record_prefix:args+=['--record-prefix',str(a.record_prefix)]
+            if a.seconds is not None:args+=['--seconds',str(a.seconds)]
             if a.demo:
                 fixture=tmp/'demo.csv'
                 subprocess.run([sys.executable,str(root/'simulate_ppg.py'),'--output',str(fixture)],check=True)
@@ -55,7 +68,7 @@ def main():
                 if dashboard.poll() is not None or processes[0].poll() is not None:raise RuntimeError('A service stopped')
                 if bridge.poll() is not None:
                     if bridge.returncode:raise RuntimeError('Bridge failed; see its error above')
-                    if not reported:print('Demo complete; dashboard remains open until Ctrl+C.',flush=True);reported=True
+                    if not reported:print('Capture/demo complete; dashboard remains open until Ctrl+C.',flush=True);reported=True
                 time.sleep(.2)
         except KeyboardInterrupt:pass
         finally:

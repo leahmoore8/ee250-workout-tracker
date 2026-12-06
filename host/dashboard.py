@@ -25,6 +25,8 @@ class State:
         self.row = {}
         self.history = deque(maxlen=250)
         self.arrived = None
+        self.display=dict(status='unknown',detail='No display feedback')
+        self.exercise='curls'
         self.hr = dict(bpm=None,status='unavailable',validated=False)
 
     def update(self, row, tracker):
@@ -46,6 +48,8 @@ class State:
                 if not isinstance(hr,dict) or (bpm is not None and (type(bpm) not in (int,float) or not math.isfinite(bpm) or not 40<=bpm<=180)):
                     raise ValueError('Invalid HR payload')
                 self.hr=dict(bpm=bpm,status=str(hr.get('status','unavailable'))[:80],validated=False)
+                self.display=data.get('display',dict(status='unknown',detail='No display feedback'))
+                self.exercise=data.get('exercise','curls')
                 self.arrived = now
                 self.status, self.detail = 'LIVE', 'Receiving measurements through MQTT.'
             if done:
@@ -66,10 +70,14 @@ class State:
         with self.lock:
             r, row = self.receiver, self.row
             sets = [dict(s) for s in r.tracker.sets]
-            return dict(hr=self.hr if self.status=='LIVE' else dict(bpm=None,status='unavailable',validated=False), processing=self.config.label, status=self.status, detail=self.detail, source=r.source,
+            collection_only=self.exercise=='squats'
+            if collection_only:
+                row=dict(row,set_number=0,reps=0,completed_sets=0,state='SQUAT RECORDING ONLY',rest_s=0)
+                sets=[]
+            return dict(display=self.display if self.status=='LIVE' else dict(status='unavailable',detail='Stream not live'),exercise=self.exercise,hr=self.hr if self.status=='LIVE' else dict(bpm=None,status='unavailable',validated=False), processing=self.config.label, status=self.status, detail=self.detail, source=r.source,
                         samples=r.expected, current_set=row.get('set_number', 0),
                         reps=row.get('reps', 0), completed_sets=row.get('completed_sets', 0),
-                        total_reps=sum(s['reps'] for s in sets)+(r.tracker.active['reps'] if r.tracker.active else 0),
+                        total_reps=0 if collection_only else sum(s['reps'] for s in sets)+(r.tracker.active['reps'] if r.tracker.active else 0),
                         workout_state=row.get('state', 'IDLE'), rest_s=row.get('rest_s', 0),
                         elapsed_s=row.get('t', 0), history=list(self.history), sets=sets)
 
@@ -96,7 +104,7 @@ def worker(args, state, stop):
                 snap=state.snapshot(); state.last_display=now
                 mode={'EXERCISING':'EXERCISING','RESTING':'RECOVERING'}.get(snap['workout_state'],'WAITING')
                 if snap['status']!='LIVE': mode='OFFLINE'
-                message=dict(version=1,session=state.receiver.session,seq=state.receiver.expected,source=snap['source'],state=mode,
+                message=dict(version=1,session=state.receiver.session,seq=state.receiver.expected,source=snap['source'],state=mode,hr=snap['hr'],
                              set=min(99,snap['current_set']),reps=min(99,snap['reps']),rest=min(5999,max(0,int(snap['rest_s']))))
                 info=client.publish('workout/display/v1',json.dumps(message),qos=1,retain=False)
                 if info.rc: raise RuntimeError('Display publish failed')

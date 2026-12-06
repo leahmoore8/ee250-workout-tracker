@@ -10,11 +10,11 @@ import numpy as np
 from capture_ppg import parse_ppg
 
 
-def estimate(ir, red, flags, gyro, accel, fs=50):
+def estimate(ir, red, flags, gyro, accel, fs=50, min_seconds=12):
     """One 12-second window. Thresholds are provisional engineering heuristics."""
     result = dict(bpm=None, status='insufficient_data', validated=False)
     ir, red, flags = map(np.asarray, (ir, red, flags))
-    if len(ir) < 12*fs: return result
+    if len(ir) < min_seconds*fs: return result
     if not all(np.all(np.isfinite(x)) for x in (ir, red, flags)):
         return dict(result, status='invalid_data')
     if np.any(flags) or np.any(ir >= 262143) or np.any(red >= 262143):
@@ -26,7 +26,9 @@ def estimate(ir, red, flags, gyro, accel, fs=50):
     gyro, accel = np.asarray(gyro), np.asarray(accel)
     if len(gyro)<2 or not np.all(np.isfinite(gyro)) or not np.all(np.isfinite(accel)):
         return dict(result, status='motion_unavailable')
-    if np.max(np.linalg.norm(gyro,axis=1)) > 12 or np.max(np.abs(np.linalg.norm(accel,axis=1)-1)) > .15:
+    bad=(np.linalg.norm(gyro,axis=1)>12)|(np.abs(np.linalg.norm(accel,axis=1)-1)>.15)
+    result.update(motion_fraction=float(np.mean(bad)),max_gyro_dps=float(np.max(np.linalg.norm(gyro,axis=1))),max_accel_deviation_g=float(np.max(np.abs(np.linalg.norm(accel,axis=1)-1))))
+    if np.any(bad):
         return dict(result, status='motion')
     def filter_signal(x):
         # Offline FFT band-pass; discard window edges before peak detection.
@@ -60,7 +62,10 @@ def main():
     p.add_argument('--imu',type=Path,required=True)
     p.add_argument('--output',type=Path,required=True)
     p.add_argument('--gyro-bias',type=float,nargs=3,default=(0,0,0))
+    p.add_argument('--ppg-policy',choices=('strict','clean-tail'),default='strict')
+    p.add_argument('--accel-scale',type=float,default=1.0)
     a=p.parse_args()
+    if not np.isfinite(a.accel_scale) or a.accel_scale<=0:p.error('Invalid acceleration scale')
     if a.output.exists(): p.error('Output exists; choose a new filename')
     with a.input.open() as f: rows=list(csv.DictReader(f))
     sources={r['source'] for r in rows}
@@ -80,9 +85,10 @@ def main():
     for end in range(600,len(d)+1,50):
         w=d[end-600:end]; mask=(ts>=w[0,1])&(ts<=w[-1,1]); t=ts[mask]; m=xyz[mask]
         covered=len(t)>1 and t[0]-w[0,1]<=40000 and w[-1,1]-t[-1]<=40000 and np.max(np.diff(t))<=40000
-        value=estimate(w[:,3],w[:,2],w[:,4],m[:,3:]-a.gyro_bias if covered else None,m[:,:3] if covered else None)
+        from ppg_windows import evaluate
+        value=evaluate(w,t,m[:,3:]-a.gyro_bias,m[:,:3]/a.accel_scale,a.ppg_policy)
         output.append(dict(read_us=int(w[-1,1]),**value))
-    with a.output.open('x') as f: json.dump(dict(source=next(iter(sources)),prototype=True,windows=output),f,indent=2,allow_nan=False)
+    with a.output.open('x') as f: json.dump(dict(source=next(iter(sources)),prototype=True,ppg_policy=a.ppg_policy,accel_scale=a.accel_scale,gyro_bias=a.gyro_bias,windows=output),f,indent=2,allow_nan=False)
     print(f'Saved {len(output)} experimental windows to {a.output}. Unavailable BPM is null (--).')
 
 if __name__=='__main__': main()

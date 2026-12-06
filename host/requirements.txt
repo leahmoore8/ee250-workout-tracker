@@ -1,0 +1,4 @@
+-r requirements-serial.txt
+-r requirements-mqtt.txt
+numpy
+matplotlib

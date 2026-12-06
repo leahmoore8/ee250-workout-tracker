@@ -84,6 +84,13 @@ void app_main(void)
     printf("OLED probe 0x3C: %s (controller/resolution not yet confirmed)\n",
            esp_err_to_name(oled_status));
 
+    // Startup bus check: distinguish missing devices from transaction failures.
+    const uint8_t diagnostic_addresses[] = {0x68, 0x69, 0x57};
+    for (unsigned i=0;i<sizeof(diagnostic_addresses);i++) {
+        esp_err_t status=i2c_master_probe(bus,diagnostic_addresses[i],50);
+        printf("I2C probe 0x%02X: %s\n",diagnostic_addresses[i],esp_err_to_name(status));
+    }
+
     i2c_device_config_t mpu_config = {
         .dev_addr_length = I2C_ADDR_BIT_LEN_7,
         .device_address = MPU6050_ADDR,

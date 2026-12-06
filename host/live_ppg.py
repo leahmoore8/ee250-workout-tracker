@@ -1,10 +1,15 @@
 """Trailing-window experimental HR. AI assistance: OpenAI Codex."""
 from collections import deque
 import numpy as np
-from analyze_ppg import estimate
+from ppg_windows import evaluate
+from stationary_baseline import StationaryBaseline
 
 class LivePPG:
-    def __init__(self,bias=(0,0,0)):
+    def __init__(self,bias=(0,0,0),accel_scale=1.0,policy="strict",stationary_baseline=False):
+        self.policy=policy
+        self.baseline=StationaryBaseline() if stationary_baseline else None
+        if not np.isfinite(accel_scale) or accel_scale<=0:raise ValueError("Invalid acceleration scale")
+        self.accel_scale=accel_scale
         self.bias=np.asarray(bias); self.imu=deque(maxlen=800); self.ppg=deque(maxlen=600)
         self.previous=None; self.last_eval=None
         self.result=dict(bpm=None,status='warming_up',validated=False)
@@ -12,7 +17,13 @@ class LivePPG:
         self.ppg.clear(); self.previous=None; self.last_eval=None
         self.result=dict(bpm=None,status=reason,validated=False)
     def motion(self,t,values):
-        a=np.asarray(values[:3]); g=np.asarray(values[3:])-self.bias
+        a=np.asarray(values[:3])/self.accel_scale; g=np.asarray(values[3:])-self.bias
+        if self.baseline is not None:
+            corrected=self.baseline.update(t,a,g)
+            if corrected is None:
+                self.imu.clear();self.invalidate(self.baseline.status)
+                return
+            a=corrected
         self.imu.append((t,a,g))
         if np.linalg.norm(g)>12 or abs(np.linalg.norm(a)-1)>.15:
             self.result=dict(bpm=None,status='motion',validated=False)
@@ -22,14 +33,17 @@ class LivePPG:
             self.invalidate('gap')
         self.previous=(seq,t); self.ppg.append(row)
         if flags or min(red,ir)<10000:
-            self.result=dict(bpm=None,status='sensor_quality' if flags else 'no_contact_candidate',validated=False)
-        if len(self.ppg)<600 or (self.last_eval is not None and t-self.last_eval<1000000): return
+            self.invalidate('sensor_quality' if flags else 'no_contact_candidate')
+            self.previous=(seq,t)
+            return
+        if self.baseline is not None and self.baseline.status!='stationary_reference': return
+        if len(self.ppg)<(300 if self.policy=='clean-tail' else 600) or (self.last_eval is not None and t-self.last_eval<1000000): return
         self.last_eval=t
         d=np.asarray(self.ppg); m=[x for x in self.imu if d[0,1]<=x[0]<=t]
         times=np.asarray([x[0] for x in m])
         covered=len(m)>1 and times[0]-d[0,1]<=40000 and t-times[-1]<=40000 and np.max(np.diff(times))<=40000
-        self.result=estimate(d[:,3],d[:,2],d[:,4],np.asarray([x[2] for x in m]) if covered else None,np.asarray([x[1] for x in m]) if covered else None)
+        self.result=evaluate(d,times,np.asarray([x[2] for x in m]),np.asarray([x[1] for x in m]),self.policy)
     def snapshot(self,t):
         if self.previous is None or t-self.previous[1]>100000:
             return dict(bpm=None,status='ppg_unavailable',validated=False)
-        return dict(self.result)
+        return dict(self.result,**({'acceleration_reference':self.baseline.snapshot()} if self.baseline else {}))

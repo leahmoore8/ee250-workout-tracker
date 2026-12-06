@@ -1,256 +1,115 @@
 # Smart Workout Tracker
 
-**USC EE 250 — Final Project | Fall 2026**
+USC EE 250 | Leah Moore and Firuz Farhodov
 
-**Team:** Leah Moore and Firuz Farhodov
+A wrist-mounted ESP32-S3 collects motion and optical sensor data. Python on the
+laptop detects exercise repetitions, sets and rest, processes experimental PPG,
+and drives a web dashboard and wrist OLED through MQTT and USB.
 
-## Overview
+## Actual architecture
 
-A wrist-worn IoT workout assistant designed to automatically count exercise repetitions, monitor heart rate, and estimate when a user is ready to begin their next set.
+MPU6050 + MAX30102 -> shared I2C -> ESP32-S3 -> USB serial -> Python bridge ->
+local Mosquitto MQTT -> Python workout tracker -> browser dashboard.
 
-The system combines motion sensing, physiological sensing, real-time signal processing, and wireless communication to provide feedback during resistance training.
+Display updates return through MQTT -> Python bridge -> USB -> ESP32 -> OLED.
+The physical nodes are the ESP32 and laptop. Wi-Fi is not implemented; MQTT runs
+on the laptop. Rep counting runs on the host, not redundantly on the ESP32.
 
-## System Architecture
+## Current evidence (December 6)
 
-The project consists of two main nodes:
+- 58 host tests pass; firmware builds with ESP-IDF v6.0.2.
+- A real 1,046-sample curl calibration recording yielded 10 detections for a nominal
+  10 curls. Independent counting accuracy remains unverified.
+- Fixed USB receive driver initialization. A 125-second physical integration test
+  received 6,250 IMU samples (20 ms intervals), 6,263 PPG samples and 63 display
+  acknowledgments without a write timeout. User tentatively confirmed test text.
+- A fresh 60-second Garmin comparison recorded 3,000 IMU and 3,006 PPG samples.
+  User reported Garmin 76 BPM at the start and 85 afterward; no continuous reference
+  was recorded. These two readings cannot establish HR accuracy.
+- The old single acceleration divisor failed across orientations. Optional stationary
+  per-pose normalization and clean-segment processing now have automated and real
+  recorded-data replay tests; fresh live validation is pending.
+- HR candidates remain experimental. No SpO2 or readiness advice is implemented.
 
-**1. ESP32-S3 — Sensor Node**
-- MPU6050 accelerometer and gyroscope for motion tracking
-- MAX30102 PPG sensor for heart-rate monitoring
-- I²C communication with both sensors
-- Planned Wi-Fi/MQTT communication with the host
-
-**2. MacBook — Host Node**
-- Python-based sensor data processing
-- IMU visualization and repetition detection
-- Exercise set and rest tracking
-- MQTT data reception
-- Planned heart-rate recovery and readiness feedback
-
-**Data flow:**
-
-`MPU6050 + MAX30102 → ESP32-S3 → Wi-Fi/MQTT → Python Host → Workout Feedback`
+Historical failures and implementation notes are preserved in
+[development history](docs/development_history.md); newer evidence above takes precedence.
 
 ## Hardware
 
-| Component | Purpose |
-|---|---|
-| ESP32-S3 DevKitC-1 | Sensor acquisition and wireless communication |
-| MPU6050 (GY-521) | 3-axis acceleration and angular velocity |
-| MAX30102 | Optical PPG measurements for heart-rate estimation |
-| MacBook | Data processing and visualization |
-| 3D-printed enclosure | Planned wrist-mounted sensor housing |
+ESP32-S3 DevKitC-1, MPU6050 (0x68), MAX30102 (0x57), OLED (0x3C), printed enclosure.
+Shared SDA GPIO 8, SCL GPIO 9, 3.3 V and common ground. Firmware uses one I2C bus
+and one owning task. IMU target rate 50 Hz; OLED updates are slower.
 
-### Planned I²C Connections
+## Run
 
-| Sensor Pin | ESP32-S3 |
-|---|---|
-| VCC | 3V3 |
-| GND | GND |
-| SDA | GPIO 8 |
-| SCL | GPIO 9 |
-
-## Software
-
-### ESP32 Firmware — `main/`
-
-Written in C using ESP-IDF v6.0.2.
-
-The initial firmware includes an I²C scanner using the ESP-IDF master driver API.
-
-### Host Software — `host/`
-
-Written in Python.
-
-Current source files include:
-
-| File | Purpose |
-|---|---|
-| `detect_reps.py` | Repetition detection |
-| `track_workout.py` | Workout state tracking |
-| `plot_imu.py` | IMU data visualization |
-| `simulate_imu.py` | Synthetic IMU data generation |
-| `replay_live.py` | Simulated live data replay |
-| `mqtt_workout.py` | MQTT workout data handling |
-| `plot_style.py` | Shared plotting utilities |
-| `test_*.py` | Automated tests |
-
-See `host/README.md` for detailed host-side documentation and usage.
-
-## Setup
-
-### ESP32 Firmware
-
-Requirements:
-- ESP-IDF v6.0.2
-- ESP32-S3 development board
-- USB data cable
-
-From the project root:
+Use Python 3 with numpy, matplotlib, pyserial and paho-mqtt. This laptop's .venv
+already contains these. Serial/MQTT dependency files are under host/.
 
 ```bash
-. ~/.espressif/v6.0.2/esp-idf/export.sh
-idf.py set-target esp32s3
-idf.py build
-idf.py flash monitor
+cd ~/esp/workout_tracker
+.venv/bin/python -m unittest discover -s host -p 'test_*.py'
+# No hardware; synthetic inputs are clearly labeled:
+.venv/bin/python host/run_workout.py --demo
+# Hardware, after flash and a clean sensor check:
+.venv/bin/python host/run_workout.py --port /dev/cu.usbmodem1101 --axis gx_dps --gyro-bias 0.017 -4.811 -2.185
 ```
 
-The ESP-IDF environment path may differ between computers. The target only needs to be set when initially configuring the project or changing targets.
+Open http://127.0.0.1:8000. Close old broker/dashboard processes before launching.
+Only one application can own the serial port. Ctrl+C stops launcher-owned services.
+Recheck gyro bias if mounting changes. Restart after faults; never merge data across resets.
 
-### Python Host
+## Firmware build and flash
 
-Python 3 is required.
+```bash
+source ~/.espressif/v6.0.2/esp-idf/export.sh
+idf.py -DIDF_TARGET=esp32s3 build
+idf.py -p /dev/cu.usbmodem1101 flash
+```
 
-Refer to `host/README.md` for individual script commands, test instructions, and dependency setup.
+Use a separate `-B` build directory if the existing cache was generated by another
+Python/IDF installation. Current verified development build directory:
+`/private/tmp/workout-oled-probe/build` (temporary, not part of submission).
+Do not run a serial monitor at the same time as the live bridge.
 
-MQTT-specific dependencies are listed in `host/requirements-mqtt.txt`.
+## Files and submission
 
-## Development Progress
+- `main/`: sensor drivers, acquisition, OLED and USB display commands.
+- `host/`: processing, live/replay tools, dashboard and tests; see [host guide](host/README.md).
+- `data/real_curls_02.csv`: real calibration recording; see [validation notes](data/validation_results.md).
+- `docs/`: editable diagrams and development history.
+- [Visual diagram](docs/workout_tracker_system_diagram.pdf) / [detailed diagram](docs/workout_tracker_system_diagram_detailed.pdf).
+- [Submission checklist](docs/submission_checklist.md).
 
-### Verified
+Header-only CSV attempts (real_curls_01, real_squats_01/02) are not successful trials.
 
-- [x] ESP-IDF development environment configured
-- [x] ESP32-S3 firmware successfully compiled
-- [x] Firmware successfully flashed to ESP32-S3
-- [x] I²C scanner runs and produces serial output
-- [x] MPU6050 header pins soldered
-- [x] GitHub repository initialized
+## AI assistance
 
-### Implemented in Source — Validation Pending
+ChatGPT/OpenAI Codex assisted planning, code, debugging, tests and documentation.
+Synthetic/emulated tests are not evidence of physical sensor accuracy. The team
+must understand and explain the implementation and report hardware limits honestly.
 
-- [ ] Python IMU visualization
-- [ ] Synthetic motion data generation
-- [ ] Repetition detection
-- [ ] Workout state tracking
-- [ ] Live data replay
-- [ ] MQTT host-side processing
+## Stationary HR trial (experimental)
 
-### Planned
+Use `--stationary-baseline --ppg-policy clean-tail --display auto --record-prefix
+ data/UNIQUE_TRIAL --seconds 120` with the hardware launch command above. Do not
+combine stationary baseline with the old `--accel-scale 1.154384834` correction.
+Rest the device and arm on a table and hold gentle fingertip contact. Five stable
+seconds establish a frozen gravity-magnitude reference for that pose. Orientation
+changes over 15 degrees require a new reference. This is not six-position sensor
+calibration and must not be used to claim calibrated acceleration measurements.
+Raw CSV values and curl processing are unchanged. HR metadata includes reference
+status; recording event logs include one HR snapshot per second.
 
-- [ ] Connect MPU6050 and verify I²C address
-- [ ] Acquire real six-axis motion data
-- [ ] Validate rep detection against actual exercise repetitions
-- [ ] Integrate MAX30102 and estimate heart rate
-- [ ] Establish end-to-end ESP32-to-host MQTT communication
-- [ ] Implement recovery/readiness estimation
-- [ ] Build a real-time workout dashboard
-- [ ] Complete wearable enclosure and system testing
+Clean-tail processing discards optical data through 0.5 seconds after any rejected
+motion sample, then requires at least six seconds of contiguous clean data. Existing
+12 deg/s gyro and 0.15 g deviation limits, optical agreement, contact, saturation
+and beat regularity checks remain. `--ppg-policy strict` retains 12-second windows.
+Invalid or missing data clears HR rather than holding an old number. For an explicit
+read-only fallback use `--display read-only`; it never sends OLED commands.
 
-## Testing and Validation
+## Collect labeled real data
 
-The project will be evaluated using manually counted exercise repetitions, sensor recordings, and end-to-end communication tests.
+See [data collection commands and event labels](docs/DATA_COLLECTION.md). The standalone
+`host/record_trial.py` saves simultaneous raw IMU/PPG without MQTT or OLED writes.
 
-Planned evaluation metrics include:
-- Rep-count accuracy
-- False-positive and missed-repetition counts
-- Exercise/rest state detection
-- Heart-rate signal quality
-- Communication reliability and latency
-
-## AI-Assisted Development
-
-ChatGPT and OpenAI Codex have been used to assist with project planning, software development, debugging, and documentation.
-
-## Next Steps
-
-1. Connect and validate the MPU6050 hardware.
-2. Record real wrist-motion data during bicep curls.
-3. Test and refine the rep-detection pipeline.
-4. Integrate PPG measurements and MQTT communication.
-5. Complete the recovery algorithm and dashboard.
-
-**Final submission deadline: December 7, 2026.**
-## OLED bring-up — December 4 (static display verified)
-
-Added `main/oled.c` / `oled.h` on the existing GPIO 8/9 I2C bus, address 0x3C.
-Photos show board marking GME12864-11-12-13, V3.22, with the 0x3C address
-jumper selected. Current initialization remains provisional SSD1306 128x64;
-the shared board marking alone does not identify the controller conclusively.
-Static test requests WORKOUT TRACKER, SYSTEM READY, HR: --.
-
-Built and flashed with ESP-IDF v6.0.2 using a separate build directory because
-the existing build cache used a different Python interpreter. Initial test
-showed blue random pixels and failed frame transfers. The 5 ms transaction
-timeout converted to zero ticks at CONFIG_FREERTOS_HZ=100. Changed it to 20 ms;
-probe, initialization, and the complete 1024-byte frame now succeed in the
-hardware serial log. User subsequently confirmed readable WORKOUT TRACKER / SYSTEM READY text.
-The static OLED and IMU acquisition are verified together; dynamic host metrics
-remain unconnected.
-
-IMU CSV format remains unchanged. The corrected firmware captured 382 samples
-with min/median/max intervals 15/20/20 ms, including the OLED frame transfer.
-This verifies successful bus transfers alongside approximately 50 Hz acquisition;
-it does not yet verify the physical display layout or real workout metrics.
-
-The app task owns both peripherals, so there are no concurrent I2C callers.
-`oled_service()` attempts one 16-byte chunk per IMU iteration (64 chunks/frame,
-about 1.28 seconds), with bounded transfer timeouts and three consecutive-failure
-cutoff. OLED failure disables display writes. A physical bus stuck low can still
-affect the MPU6050; software cannot isolate a shared-wire electrical fault.
-`oled_show_metrics()` renders exercise/recovery/ready layouts from caller-supplied
-metrics, returns busy while a frame is in progress, and marks test data TEST.
-No host metrics are wired into firmware yet. Future MQTT callbacks should queue
-snapshots for the app task, not call the display API concurrently.
-
-AI assistance: OLED module and integration developed with OpenAI Codex.
-Commit checkpoint recommended only after readable text and simultaneous IMU
-sampling are verified; no commit or push has been performed.
-
-## MAX30102 raw acquisition — December 4 (hardware check pending)
-
-Added modular `main/max30102.c` / `.h` on the existing I2C bus, with part-ID
-check, reset, configuration readback, and bounded FIFO reads. All sensor and
-OLED bus operations stay in the app task; no second bus or concurrent caller.
-Up to four red/IR samples are drained per 20 ms iteration. Normal transfers
-are short; a failed transaction may still delay one IMU iteration by its bounded
-20 ms timeout. PPG failures stop its acquisition without aborting the IMU loop.
-
-Host capture saves raw red/IR plus an accompanying compatible IMU CSV.
-See `host/README.md` for schema, timestamps, quality flags, and contact-test cues.
-Build passed and flash hashes verified. All 28 host tests passed. First serial
-checks after flashing produced boot output only, then no samples; a full power
-restart has been requested. MAX30102 identity, raw readings, and concurrent
-sampling rate are NOT yet verified on this firmware. Do not claim heart-rate
-or recovery monitoring works. BPM, contact/motion rejection, MQTT HR, and OLED
-HR integration intentionally await the raw contact test; HR remains unavailable.
-
-AI assistance: raw PPG driver, capture/plot tools, tests and documentation were
-developed with OpenAI Codex. Keep the physical-test evidence with the project.
-
-### PPG hardware follow-up after power restart
-
-MAX30102 returned revision 0x03 / part ID 0x15, passed configuration readback,
-and produced real red/IR FIFO samples. OLED remained readable per the user.
-However, two serial observations showed repeated MPU6050 I2C
-ESP_ERR_INVALID_RESPONSE failures (both register writes and sample reads).
-The existing ESP_ERROR_CHECK behavior resets the board on these failures.
-A subsequent 15-second observation contained 21 abort messages and multiple
-sequence/timebase resets; it is NOT a continuous 50 Hz recording. Short intact
-segments have 20 ms median IMU spacing, which does not establish stable combined
-operation. No BPM estimate should be made from these fragmented recordings.
-Physical connection/power inspection and a clean repeat are required; the cause
-has not been established. Logs: /private/tmp/ppg-power-restart.log and
-/private/tmp/ppg-stability.log (temporary diagnostic evidence).
-
-## Laptop integration milestone — December 5
-
-Implemented `host/run_workout.py` for a hardware-free demo or live serial bridge,
-rolling experimental HR quality/status, dashboard HR, and MQTT-to-USB OLED
-commands. Firmware includes bounded USB input and host-offline/sensor-fault
-screens. Physical OLED HR remains unavailable until real validation. See
-`host/README.md` for launch commands, schema additions, restart policy, and
-limitations. This firmware is built but has not been flashed/tested on hardware.
-The last physical shared-bus communication failures are still unresolved.
-
-## System diagrams
-
-- [Visual overview (PDF)](docs/workout_tracker_system_diagram.pdf)
-- [Visual overview (PNG)](docs/workout_tracker_system_diagram.png)
-- [Editable overview (SVG)](docs/workout_tracker_system_diagram.svg)
-- [Detailed architecture (PDF)](docs/workout_tracker_system_diagram_detailed.pdf)
-
-Both diagrams distinguish the implemented laptop workflow from pending hardware
-validation. The raw capture files `real_curls_01.csv`, `real_squats_01.csv`, and
-`real_squats_02.csv` contain headers only, not successful recordings; they are
-retained as capture-attempt artifacts. `real_curls_02.csv` contains the real
-calibration recording described in `data/validation_results.md`.
+Team setup: [collaboration guide](docs/COLLABORATION.md).
