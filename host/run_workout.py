@@ -23,6 +23,7 @@ def main():
     if not Path(broker).exists(): p.error('Mosquitto is not installed')
     for port in (a.mqtt_port,a.web_port):
         with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
             try:s.bind(('127.0.0.1',port))
             except OSError:p.error(f'Port {port} is occupied; stop the existing service or choose another port')
     processes=[]

@@ -127,6 +127,7 @@ def main():
     p.add_argument('--reps',type=int,required=True,help='PLANNED repetitions, not observed ground truth; use count N to label actual total')
     p.add_argument('--seconds',type=float,default=300)
     p.add_argument('--output-dir',type=Path,default=Path('data/labeled'))
+    p.add_argument('--imu-only',action='store_true',help='Require only IMU; save any PPG received but do not stop if optical sensor is absent')
     p.add_argument('--no-input',action='store_true',help='Disable interactive labels for an unattended hardware smoke test')
     a=p.parse_args()
     if a.reps<0 or not math.isfinite(a.seconds) or a.seconds<=0:p.error('Invalid reps/duration')
@@ -134,7 +135,7 @@ def main():
     prefix=prefix_for(a.output_dir,a.participant,a.session,a.exercise,a.reps)
     rec=Recorder(prefix,dict(participant=a.participant,session=a.session,exercise=a.exercise,
         planned_reps=a.reps,actual_reps='See human labels; never inferred from planned count',
-        requested_seconds=a.seconds,created_utc=utc(),serial_mode='read_only_no_writes',
+        required_sensors=['imu'] if a.imu_only else ['imu','ppg'],requested_seconds=a.seconds,created_utc=utc(),serial_mode='read_only_no_writes',
         calibration='none; unmodified raw sensor values',reference_hr='Manual hr markers or separate Garmin export'))
     trial=Trial(rec);status='fault';reason='Not started';device=None
     try:
@@ -155,7 +156,7 @@ def main():
                 raw,buffer=buffer.split(b'\n',1);trial.consume(raw.decode('ascii',errors='replace'))
             if len(buffer)>4096:raise RuntimeError('Serial line too long/no newline')
             now=time.monotonic()
-            for kind,last in [('IMU',trial.last_imu_host),('PPG',trial.last_ppg_host)]:
+            for kind,last in ([('IMU',trial.last_imu_host)] if a.imu_only else [('IMU',trial.last_imu_host),('PPG',trial.last_ppg_host)]):
                 if now-(last if last is not None else start)>5:raise RuntimeError(f'No {kind} samples for 5 seconds')
             if stdin_enabled and select.select([sys.stdin],[],[],0)[0]:
                 command=sys.stdin.readline()
@@ -176,10 +177,15 @@ def main():
         rec.meta.update(ended_utc=utc(),malformed_lines=trial.malformed)
         rec.close(status,reason)
     report=verify(prefix)
+    if a.imu_only:
+        report['collection_mode']='IMU required; PPG optional'
+        report['imu_usable']=report['imu']['samples']>=2 and not any(x.startswith('imu:') for x in report['issues'])
+        report['simultaneous_ppg_available']=report['ppg']['samples']>=2
+        Path(str(prefix)+'_verification.json').write_text(json.dumps(report,indent=2))
     if status=='fault' or trial.malformed:
         report['transport_check']='CHECK_REQUIRED';report['issues'].append(reason if status=='fault' else 'Malformed sensor lines encountered')
         Path(str(prefix)+'_verification.json').write_text(json.dumps(report,indent=2))
     print(json.dumps(report,indent=2));print('Saved recording prefix:',prefix,flush=True)
-    if report['transport_check']!='PASS':raise SystemExit(1)
+    if report['transport_check']!='PASS' and not (a.imu_only and report.get('imu_usable') and status!='fault' and not trial.malformed):raise SystemExit(1)
 
 if __name__=='__main__':main()

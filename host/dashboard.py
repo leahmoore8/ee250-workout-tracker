@@ -9,6 +9,7 @@ from pathlib import Path
 import queue
 import threading
 import time
+import uuid
 from mqtt_workout import Receiver, connect, decode, TOPIC
 
 
@@ -16,6 +17,8 @@ class State:
     def __init__(self, config=None):
         self.config = config or ProcessingConfig()
         self.lock = threading.RLock()
+        self.commands=queue.Queue(maxsize=20)
+        self.recording=dict(state='idle',detail='Start the live bridge to record')
         self.status, self.detail = 'CONNECTING', 'Connecting to broker…'
         self.reset()
 
@@ -48,6 +51,7 @@ class State:
                 if not isinstance(hr,dict) or (bpm is not None and (type(bpm) not in (int,float) or not math.isfinite(bpm) or not 40<=bpm<=180)):
                     raise ValueError('Invalid HR payload')
                 self.hr=dict(bpm=bpm,status=str(hr.get('status','unavailable'))[:80],validated=False)
+                self.recording=data.get('recording',dict(state='unavailable',detail='Bridge does not support recording'))
                 self.display=data.get('display',dict(status='unknown',detail='No display feedback'))
                 self.exercise=data.get('exercise','curls')
                 self.arrived = now
@@ -74,7 +78,7 @@ class State:
             if collection_only:
                 row=dict(row,set_number=0,reps=0,completed_sets=0,state='SQUAT RECORDING ONLY',rest_s=0)
                 sets=[]
-            return dict(display=self.display if self.status=='LIVE' else dict(status='unavailable',detail='Stream not live'),exercise=self.exercise,hr=self.hr if self.status=='LIVE' else dict(bpm=None,status='unavailable',validated=False), processing=self.config.label, status=self.status, detail=self.detail, source=r.source,
+            return dict(recording=self.recording,display=self.display if self.status=='LIVE' else dict(status='unavailable',detail='Stream not live'),exercise=self.exercise,hr=self.hr if self.status=='LIVE' else dict(bpm=None,status='unavailable',validated=False), processing=self.config.label, status=self.status, detail=self.detail, source=r.source,
                         samples=r.expected, current_set=row.get('set_number', 0),
                         reps=row.get('reps', 0), completed_sets=row.get('completed_sets', 0),
                         total_reps=0 if collection_only else sum(s['reps'] for s in sets)+(r.tracker.active['reps'] if r.tracker.active else 0),
@@ -99,6 +103,9 @@ def worker(args, state, stop):
                     break
                 continue
             state.accept(decode(payload), time.monotonic())
+            while not state.commands.empty():
+                command=state.commands.get_nowait()
+                client.publish('workout/display/v1',json.dumps(command),qos=1,retain=False)
             now=time.monotonic()
             if now-getattr(state,'last_display',0)>=2:
                 snap=state.snapshot(); state.last_display=now
@@ -118,6 +125,22 @@ def worker(args, state, stop):
 
 def handler(state):
     class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            try:
+                if self.path!='/api/recording':raise ValueError('Unknown endpoint')
+                if self.headers.get('Origin') not in (None,'http://'+self.headers.get('Host','')):raise ValueError('Origin mismatch')
+                size=int(self.headers.get('Content-Length','0'))
+                if not 0<size<=4096:raise ValueError('Invalid request size')
+                data=json.loads(self.rfile.read(size))
+                with state.lock:
+                    if state.status!='LIVE':raise ValueError('Start live hardware streaming first')
+                    if not isinstance(data,dict):raise ValueError('Invalid request')
+                    data.update(kind='recording_control',session=state.receiver.session,id=uuid.uuid4().hex)
+                    state.commands.put_nowait(data)
+                body=json.dumps(dict(queued=True,id=data['id'])).encode();self.send_response(202)
+            except (ValueError,queue.Full) as exc:
+                body=json.dumps(dict(error=str(exc))).encode();self.send_response(400)
+            self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
         def do_GET(self):
             if self.path == '/api/state':
                 body, content = json.dumps(state.snapshot(), allow_nan=False).encode(), 'application/json'

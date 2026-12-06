@@ -9,6 +9,7 @@ from capture_ppg import parse_ppg
 from mqtt_workout import connect, TOPIC
 from plot_imu import CHANNELS
 from live_ppg import LivePPG
+from dashboard_recording import DashboardRecording
 
 METRICS='workout/display/v1'
 
@@ -59,6 +60,7 @@ def main():
     signal.signal(signal.SIGTERM,interrupt)
     if not all(math.isfinite(x) for x in a.gyro_bias): p.error('Invalid bias')
     device=None; client=None; session=uuid.uuid4().hex; seq=0; previous=None; last=time.monotonic(); display_seq=-1
+    capture=DashboardRecording()
     recorder=None;display=None;finish='interrupted';reason='Stopped';started=time.monotonic()
     base=dict(version=1,session=session,source='synthetic' if a.demo else 'mpu6050')
     try:
@@ -97,7 +99,11 @@ def main():
             if time.monotonic()-last>3: raise RuntimeError('IMU stopped for 3 seconds')
             latest=None
             while True:
-                try: latest=inbox.get_nowait()
+                try:
+                    incoming=inbox.get_nowait()
+                    decoded=json.loads(incoming)
+                    if decoded.get('kind')=='recording_control':capture.command(decoded,session,base['source'])
+                    else:latest=incoming
                 except queue.Empty: break
             if latest is not None and device and display.status not in ('read_only','degraded'):
                 try:
@@ -105,6 +111,7 @@ def main():
                     if not seq-250<=display_seq<=seq:raise ValueError('Expired display update')
                     display.send(command,now)
                 except (ValueError,TypeError,KeyError) as exc:display.degrade(exc)
+            capture.sample(line)
             if line.startswith('PPG_ERROR,'):
                 estimator.invalidate('sensor_fault');continue
             sample=parse_ppg(line)
@@ -119,7 +126,7 @@ def main():
             if recorder:
                 recorder.motion(base['source'],seq,t,values)
                 if seq%50==0:recorder.event('HR_STATUS '+json.dumps(dict(t_us=t,**estimator.snapshot(t)),allow_nan=False))
-            send(dict(base,type='sample',seq=seq,t_us=t,hr=estimator.snapshot(t),display=display.snapshot() if display else dict(status='demo',detail='No physical OLED'),exercise=a.exercise,**dict(zip(CHANNELS,values))))
+            send(dict(base,type='sample',seq=seq,t_us=t,hr=estimator.snapshot(t),recording=capture.snapshot(),display=display.snapshot() if display else dict(status='demo',detail='No physical OLED'),exercise=a.exercise,**dict(zip(CHANNELS,values))))
             seq+=1
         send(dict(base,type='end',seq=seq))
         finish='complete';reason='Requested duration or demo finished'
@@ -136,6 +143,7 @@ def main():
             except Exception: pass
         raise SystemExit(1)
     finally:
+        capture.stop('complete' if finish=='complete' else 'interrupted',reason)
         if recorder:recorder.close(finish,reason)
         if device:
             device.close()

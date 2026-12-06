@@ -73,3 +73,17 @@ partial files. Gaps are retained and flagged for offline segmentation. Ctrl+C al
 saves partial recordings. Never treat a partial trial as a completed planned trial.
 Raw data and labels are suitable for independent offline evaluation; no algorithm
 predictions are written as human ground truth.
+
+## Dashboard recording buttons
+
+While `host/run_workout.py` is streaming live hardware, use **Record a trial**:
+choose participant/session/exercise/planned reps, Start recording, mark phases,
+enter actual count, then Stop & save. The bridge owns the serial port throughout;
+no second capture program is launched. Recording controls work with OLED writes
+turned off (`--display read-only`). Files use the same raw schemas and are saved
+under `data/dashboard/` with labels and verification. Exercise selection is a
+recording label, not a live detector change. Synthetic replay cannot start a real
+recording. Closing the page does not stop capture; Stop & save explicitly, or stop
+the bridge to preserve a partial interrupted recording. No sensor accuracy claim
+is implied by a transport PASS. The local API queues commands; the page waits for
+bridge acknowledgment before showing recording. Source data stays on this laptop.
