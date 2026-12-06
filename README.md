@@ -1,115 +1,87 @@
 # Smart Workout Tracker
 
-USC EE 250 | Leah Moore and Firuz Farhodov
+**USC EE 250 · Leah Moore and Firuz Farhodov**
 
-A wrist-mounted ESP32-S3 collects motion and optical sensor data. Python on the
-laptop detects exercise repetitions, sets and rest, processes experimental PPG,
-and drives a web dashboard and wrist OLED through MQTT and USB.
+A wearable ESP32-S3 streams motion and optical measurements to a laptop. Python
+counts curl repetitions, tracks sets/rest, estimates experimental HR, and updates
+a web dashboard and wrist OLED. Dashboard buttons save labeled raw recordings.
 
-## Actual architecture
+![System overview](docs/diagrams/system_overview.png)
 
-MPU6050 + MAX30102 -> shared I2C -> ESP32-S3 -> USB serial -> Python bridge ->
-local Mosquitto MQTT -> Python workout tracker -> browser dashboard.
-
-Display updates return through MQTT -> Python bridge -> USB -> ESP32 -> OLED.
-The physical nodes are the ESP32 and laptop. Wi-Fi is not implemented; MQTT runs
-on the laptop. Rep counting runs on the host, not redundantly on the ESP32.
-
-## Current evidence (December 6)
-
-- 58 host tests pass; firmware builds with ESP-IDF v6.0.2.
-- A real 1,046-sample curl calibration recording yielded 10 detections for a nominal
-  10 curls. Independent counting accuracy remains unverified.
-- Fixed USB receive driver initialization. A 125-second physical integration test
-  received 6,250 IMU samples (20 ms intervals), 6,263 PPG samples and 63 display
-  acknowledgments without a write timeout. User tentatively confirmed test text.
-- A fresh 60-second Garmin comparison recorded 3,000 IMU and 3,006 PPG samples.
-  User reported Garmin 76 BPM at the start and 85 afterward; no continuous reference
-  was recorded. These two readings cannot establish HR accuracy.
-- The old single acceleration divisor failed across orientations. Optional stationary
-  per-pose normalization and clean-segment processing now have automated and real
-  recorded-data replay tests; fresh live validation is pending.
-- HR candidates remain experimental. No SpO2 or readiness advice is implemented.
-
-Historical failures and implementation notes are preserved in
-[development history](docs/development_history.md); newer evidence above takes precedence.
-
-## Hardware
-
-ESP32-S3 DevKitC-1, MPU6050 (0x68), MAX30102 (0x57), OLED (0x3C), printed enclosure.
-Shared SDA GPIO 8, SCL GPIO 9, 3.3 V and common ground. Firmware uses one I2C bus
-and one owning task. IMU target rate 50 Hz; OLED updates are slower.
-
-## Run
-
-Use Python 3 with numpy, matplotlib, pyserial and paho-mqtt. This laptop's .venv
-already contains these. Serial/MQTT dependency files are under host/.
+## Start the working system
 
 ```bash
 cd ~/esp/workout_tracker
-.venv/bin/python -m unittest discover -s host -p 'test_*.py'
-# No hardware; synthetic inputs are clearly labeled:
-.venv/bin/python host/run_workout.py --demo
-# Hardware, after flash and a clean sensor check:
-.venv/bin/python host/run_workout.py --port /dev/cu.usbmodem1101 --axis gx_dps --gyro-bias 0.017 -4.811 -2.185
+.venv/bin/python host/run_workout.py --port /dev/cu.usbmodem1101 --axis gx_dps --gyro-bias 0.017 -4.811 -2.185 --display auto --oled-hr --stationary-baseline --ppg-policy clean-tail --mqtt-port 1887 --web-port 8004
 ```
 
-Open http://127.0.0.1:8000. Close old broker/dashboard processes before launching.
-Only one application can own the serial port. Ctrl+C stops launcher-owned services.
-Recheck gyro bias if mounting changes. Restart after faults; never merge data across resets.
+Open **http://127.0.0.1:8004/**. Keep the terminal running. Only one process may own
+the USB port. Use Start recording / phase buttons / Stop & save on the dashboard.
+For a different USB port, run `.venv/bin/python host/capture_serial.py --list`.
 
-## Firmware build and flash
+- [Setup and restart](docs/guides/RESTART_DEMO.md)
+- [Data collection and labels](docs/guides/DATA_COLLECTION.md)
+- [Team workflow](docs/guides/COLLABORATION.md)
+- [Repository map](docs/guides/REPOSITORY_MAP.md)
+- [Submission checklist](submission/CHECKLIST.md)
+- [Diagram PDF](docs/diagrams/system_overview.pdf) · [editable SVG](docs/diagrams/system_overview.svg)
+
+## What is verified
+
+- Real IMU and PPG capture at approximately 50 Hz, including labeled curl, squat,
+  and stationary trials. Original data and failed attempts are preserved.
+- A 125-second integration run received 6,250 IMU samples, 6,263 PPG samples and
+  63 OLED command acknowledgments without a serial write timeout.
+- Leah physically confirmed OLED rep updates and experimental HR display.
+- Dashboard recording buttons saved real IMU/PPG and passed transport checks.
+- 61 host regression tests pass. Firmware builds with ESP-IDF 6.0.2.
+
+Independent algorithm evaluation is ongoing. Squats are recording-only in the
+live integration. HR is experimental and clears to -- when signal checks fail.
+Stationary baseline normalization is not a full accelerometer calibration.
+No SpO2 or HR-based readiness advice is implemented. Intermittent I²C faults have
+occurred; faulty sessions stop or disable the affected sensor rather than emit
+stale measurements. A final uninterrupted demo rehearsal is still required.
+
+## Hardware and architecture
+
+ESP32-S3 DevKitC-1 · MPU6050 0x68 · MAX30102 0x57 · OLED 0x3C.
+Shared I²C: SDA GPIO8, SCL GPIO9, 3.3 V and common ground.
+
+USB carries raw measurements to Python; MQTT runs locally on the laptop.
+Processed metrics return over MQTT and USB to the OLED. Wi-Fi is not implemented.
+One firmware task owns the shared I²C bus. The host performs rep/HR processing.
+
+## Build and test
+
+For a fresh Python environment: `python3 -m venv .venv`, then
+`.venv/bin/python -m pip install -r host/requirements.txt`.
 
 ```bash
+.venv/bin/python tests/run_tests.py
 source ~/.espressif/v6.0.2/esp-idf/export.sh
 idf.py -DIDF_TARGET=esp32s3 build
 idf.py -p /dev/cu.usbmodem1101 flash
 ```
 
-Use a separate `-B` build directory if the existing cache was generated by another
-Python/IDF installation. Current verified development build directory:
-`/private/tmp/workout-oled-probe/build` (temporary, not part of submission).
-Do not run a serial monitor at the same time as the live bridge.
+Tracked sdkconfig.defaults selects USB Serial/JTAG. An existing sdkconfig takes
+precedence. Use a fresh build directory if the Python/IDF cache differs.
 
-## Files and submission
+## Repository layout
 
-- `main/`: sensor drivers, acquisition, OLED and USB display commands.
-- `host/`: processing, live/replay tools, dashboard and tests; see [host guide](host/README.md).
-- `data/real_curls_02.csv`: real calibration recording; see [validation notes](data/validation_results.md).
-- `docs/`: editable diagrams and development history.
-- [Visual diagram](docs/workout_tracker_system_diagram.pdf) / [detailed diagram](docs/workout_tracker_system_diagram_detailed.pdf).
-- [Submission checklist](docs/submission_checklist.md).
+| Folder | Contents |
+|---|---|
+| main/ | Acquisition entry point, sensors/, display/ |
+| host/ | Working Python runtime and stable command-line entry points |
+| tests/ | Host regression tests and runner |
+| docs/ | guides/ and current diagrams/ |
+| submission/ | Checklist and deliverable staging; older exports in drafts/ |
+| data/ | Preserved recordings, labels, reference data and checks |
+| archive/ | Superseded diagrams, notes and local backup copies |
 
-Header-only CSV attempts (real_curls_01, real_squats_01/02) are not successful trials.
+Raw-data paths and the separate offline-algorithms worktree are unchanged. New
+recordings are local unless explicitly shared. See data/README.md for categories.
 
-## AI assistance
-
-ChatGPT/OpenAI Codex assisted planning, code, debugging, tests and documentation.
-Synthetic/emulated tests are not evidence of physical sensor accuracy. The team
-must understand and explain the implementation and report hardware limits honestly.
-
-## Stationary HR trial (experimental)
-
-Use `--stationary-baseline --ppg-policy clean-tail --display auto --record-prefix
- data/UNIQUE_TRIAL --seconds 120` with the hardware launch command above. Do not
-combine stationary baseline with the old `--accel-scale 1.154384834` correction.
-Rest the device and arm on a table and hold gentle fingertip contact. Five stable
-seconds establish a frozen gravity-magnitude reference for that pose. Orientation
-changes over 15 degrees require a new reference. This is not six-position sensor
-calibration and must not be used to claim calibrated acceleration measurements.
-Raw CSV values and curl processing are unchanged. HR metadata includes reference
-status; recording event logs include one HR snapshot per second.
-
-Clean-tail processing discards optical data through 0.5 seconds after any rejected
-motion sample, then requires at least six seconds of contiguous clean data. Existing
-12 deg/s gyro and 0.15 g deviation limits, optical agreement, contact, saturation
-and beat regularity checks remain. `--ppg-policy strict` retains 12-second windows.
-Invalid or missing data clears HR rather than holding an old number. For an explicit
-read-only fallback use `--display read-only`; it never sends OLED commands.
-
-## Collect labeled real data
-
-See [data collection commands and event labels](docs/DATA_COLLECTION.md). The standalone
-`host/record_trial.py` saves simultaneous raw IMU/PPG without MQTT or OLED writes.
-
-Team setup: [collaboration guide](docs/COLLABORATION.md).
+ChatGPT/OpenAI Codex assisted code, tests, documentation and diagrams. The team
+must understand the implementation and distinguish software tests from hardware
+performance and independent accuracy validation.

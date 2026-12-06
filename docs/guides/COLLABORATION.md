@@ -13,7 +13,7 @@ git switch -c firuz/demo-prep
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r host/requirements.txt
-python -m unittest discover -s host -p 'test_*.py'
+python tests/run_tests.py
 ```
 
 For an existing checkout, inspect `git status` and commit local work first. Then

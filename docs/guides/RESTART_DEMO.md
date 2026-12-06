@@ -21,3 +21,14 @@ under data/ but are not all tracked or uploaded to GitHub.
 Host regression suite: 61 tests passed at this checkpoint. Separate offline
 algorithm worktree remains unmerged. Use --display read-only only if deliberately
 running without OLED feedback.
+
+For the experimental stationary HR demonstration (firmware with `HR EST` flashed):
+
+```bash
+.venv/bin/python host/run_workout.py --port /dev/cu.usbmodem1101 --axis gx_dps --gyro-bias 0.017 -4.811 -2.185 --display auto --oled-hr --stationary-baseline --ppg-policy clean-tail --mqtt-port 1887 --web-port 8004
+```
+
+Stop the old launcher first. Hold the device still in one pose with gentle fingertip
+contact. The baseline needs five stable seconds; clean optical data is needed
+subsequently. No estimate is shown during rejected motion or poor signal. These
+flags enable existing experimental processing, not validated HR accuracy.

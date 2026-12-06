@@ -13,8 +13,8 @@ Deadline confirmed by Leah: December 7 at 11:59 p.m.; target completion today, D
 
 ## Required deliverables from assignment
 - Source code with AI acknowledgment and reproducible setup.
-- README.txt: team names, compile/run instructions, external libraries (prepared).
-- README.pdf: rubric names PDF while deliverables name TXT; provide both.
+- submission/drafts/README.txt: team names, compile/run instructions, external libraries (prepared).
+- submission/drafts/README.pdf: rubric names PDF while deliverables name TXT; provide both.
 - Write-up PDF, maximum 2 pages: names, purpose/functionality, graphical block
   diagram, components/protocols/processing/design, limitations/causes/lessons,
   transparent AI acknowledgment. Final results must come from observed tests.

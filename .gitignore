@@ -16,3 +16,5 @@ __pycache__/
 .env
 .env.*
 .venv/
+# Personal recovery copies; kept locally
+archive/local_backups/
