@@ -29,3 +29,12 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(s.snapshot()['hr']['bpm'],72)
         s.stale(6);self.assertIsNone(s.snapshot()['hr']['bpm'])
         with self.assertRaises(ValueError):s.accept(decode(json.dumps(dict(d,type='fault',seq=1,reason='sensor lost'))),7)
+
+class PPGAvailabilityTests(unittest.TestCase):
+    def test_baseline_reset_does_not_mean_missing_sensor(self):
+        p=LivePPG(stationary_baseline=True)
+        p.sample((0,0,60000,80000,0))
+        p.motion(20000,[0,0,1,0,0,0])
+        self.assertEqual(p.snapshot(20000)['status'],'calibrating_stationary')
+        self.assertIsNone(p.snapshot(20000)['bpm'])
+        self.assertEqual(p.snapshot(200000)['status'],'ppg_unavailable')

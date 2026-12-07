@@ -75,7 +75,7 @@ esp_err_t oled_show_metrics(const oled_metrics_t *m) {
         text(4,40,"HR: --",2);
     } else if(m->state==OLED_WAITING) {
         text(4,12,"WAITING",3);
-        if(m->heart_rate>0) snprintf(line,sizeof(line),"HR EST: %d",m->heart_rate);
+        if(m->heart_rate>0) snprintf(line,sizeof(line),"HR: %d BPM",m->heart_rate);
         else snprintf(line,sizeof(line),"HR: --");
         text(4,40,line,2);
     } else if(m->state==OLED_READY) {
@@ -86,7 +86,7 @@ esp_err_t oled_show_metrics(const oled_metrics_t *m) {
         if(m->state==OLED_EXERCISING) snprintf(line,sizeof(line),"%02u REPS",m->reps);
         else snprintf(line,sizeof(line),"REST: %02u:%02u",m->rest_seconds/60,m->rest_seconds%60);
         text(4,20,line,m->state==OLED_EXERCISING?3:2);
-        if(m->heart_rate>0) snprintf(line,sizeof(line),"HR EST: %d",m->heart_rate);
+        if(m->heart_rate>0) snprintf(line,sizeof(line),"HR: %d BPM",m->heart_rate);
         else snprintf(line,sizeof(line),"HR: --");
         text(4,40,line,2);
         text(4,55,m->state==OLED_EXERCISING?"EXERCISING":"RECOVERING",1);

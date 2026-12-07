@@ -27,8 +27,10 @@ void display_link_init(void) {
 }
 static void accept_line(void) {
     char state[16],extra;
-    unsigned set,reps,rest,hr,test,id;
-    if(sscanf(line,"DISPLAY1,%15[^,],%u,%u,%u,%u,%u,%u%c",state,&set,&reps,&rest,&hr,&test,&id,&extra)!=7) return;
+    unsigned set,reps,rest,hr,test,id,held=0;
+    if(!strncmp(line,"DISPLAY2,",9)) {
+        if(sscanf(line,"DISPLAY2,%15[^,],%u,%u,%u,%u,%u,%u,%u%c",state,&set,&reps,&rest,&hr,&test,&held,&id,&extra)!=8 || held>1) return;
+    } else if(sscanf(line,"DISPLAY1,%15[^,],%u,%u,%u,%u,%u,%u%c",state,&set,&reps,&rest,&hr,&test,&id,&extra)!=7) return;
     if(set>99 || reps>99 || rest>5999 || (hr!=0 && (hr<40 || hr>180)) || test>1) return;
     oled_state_t mode;
     if(!strcmp(state,"EXERCISING")) mode=OLED_EXERCISING;
@@ -36,7 +38,7 @@ static void accept_line(void) {
     else if(!strcmp(state,"WAITING")) mode=OLED_WAITING;
     else if(!strcmp(state,"OFFLINE")) mode=OLED_OFFLINE;
     else return;
-    next=(oled_metrics_t){.state=mode,.set=set,.reps=reps,.rest_seconds=rest,.heart_rate=(int)hr,.test_data=test};
+    next=(oled_metrics_t){.state=mode,.set=set,.reps=reps,.rest_seconds=rest,.heart_rate=(int)hr,.test_data=test,.heart_rate_held=held};
     pending=true;offline=false;last_rx=esp_timer_get_time();
     printf("DISPLAY_ACK,%u\n",id);
 }

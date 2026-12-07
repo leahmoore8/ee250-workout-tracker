@@ -10,12 +10,18 @@ import queue
 import threading
 import time
 import uuid
+import copy
+from manual_workout import ManualWorkout
+from automatic_workout import AutomaticWorkout
 from mqtt_workout import Receiver, connect, decode, TOPIC
 
 
 class State:
-    def __init__(self, config=None):
+    def __init__(self, config=None, manual=False, automatic=False):
         self.config = config or ProcessingConfig()
+        self.automatic_mode=automatic
+        self.manual_mode=manual
+        self.pending_actions={}
         self.lock = threading.RLock()
         self.commands=queue.Queue(maxsize=20)
         self.recording=dict(state='idle',detail='Start the live bridge to record')
@@ -26,7 +32,8 @@ class State:
         self.receiver = Receiver(lambda text: None, self.config)
         self.receiver.reporter = self  # Reuse Receiver's existing per-sample callback.
         self.row = {}
-        self.history = deque(maxlen=250)
+        self.manual=AutomaticWorkout(self.config) if self.automatic_mode else ManualWorkout(self.config) if self.manual_mode else None
+        self.history = deque(maxlen=1100)
         self.arrived = None
         self.display=dict(status='unknown',detail='No display feedback')
         self.exercise='curls'
@@ -34,7 +41,7 @@ class State:
 
     def update(self, row, tracker):
         self.row = row
-        if not self.history or row['t']-self.history[-1][0] >= .099:
+        if not self.history or row['t']-self.history[-1][0] >= .019:
             self.history.append([row['t'], row['filtered']])
 
     def accept(self, data, now):
@@ -51,7 +58,20 @@ class State:
                 if not isinstance(hr,dict) or (bpm is not None and (type(bpm) not in (int,float) or not math.isfinite(bpm) or not 40<=bpm<=180)):
                     raise ValueError('Invalid HR payload')
                 self.hr=dict(bpm=bpm,status=str(hr.get('status','unavailable'))[:80],validated=False)
+                for key in ('age_s','average_window_s','accepted_estimates'):
+                    value=hr.get(key)
+                    if type(value) in (int,float) and math.isfinite(value) and value>=0:self.hr[key]=value
+                self.hr['held']=hr.get('held') is True
+                self.hr['signal_status']=str(hr.get('signal_status',''))[:80]
+                self.hr['recovery_eligible']=False
                 self.recording=data.get('recording',dict(state='unavailable',detail='Bridge does not support recording'))
+                if self.manual is not None:
+                    acknowledged=self.recording.get('command_id')
+                    action=self.pending_actions.pop(acknowledged,None)
+                    if action and not self.recording.get('error'):self.manual.command(action)
+                    gyro=tuple(data[k] for k in ('gx_dps','gy_dps','gz_dps'))
+                    if self.automatic_mode:self.manual.update(self.row['t'],*gyro)
+                    else:self.manual.update(self.row['t'],self.config.select(self.config.correct(*gyro)))
                 self.display=data.get('display',dict(status='unknown',detail='No display feedback'))
                 self.exercise=data.get('exercise','curls')
                 self.arrived = now
@@ -74,14 +94,16 @@ class State:
         with self.lock:
             r, row = self.receiver, self.row
             sets = [dict(s) for s in r.tracker.sets]
+            manual=self.manual.snapshot() if self.manual else None
+            if manual:row=manual;sets=manual['sets']
             collection_only=self.exercise=='squats'
             if collection_only:
                 row=dict(row,set_number=0,reps=0,completed_sets=0,state='SQUAT RECORDING ONLY',rest_s=0)
                 sets=[]
-            return dict(recording=self.recording,display=self.display if self.status=='LIVE' else dict(status='unavailable',detail='Stream not live'),exercise=self.exercise,hr=self.hr if self.status=='LIVE' else dict(bpm=None,status='unavailable',validated=False), processing=self.config.label, status=self.status, detail=self.detail, source=r.source,
+            return dict(workout=manual,recording=self.recording,display=self.display if self.status=='LIVE' else dict(status='unavailable',detail='Stream not live'),exercise=self.exercise,hr=self.hr if self.status=='LIVE' else dict(bpm=None,status='unavailable',validated=False), processing=self.config.label, status=self.status, detail=self.detail, source=r.source,
                         samples=r.expected, current_set=row.get('set_number', 0),
                         reps=row.get('reps', 0), completed_sets=row.get('completed_sets', 0),
-                        total_reps=0 if collection_only else sum(s['reps'] for s in sets)+(r.tracker.active['reps'] if r.tracker.active else 0),
+                        total_reps=manual['total_reps'] if manual else 0 if collection_only else sum(s['reps'] for s in sets)+(r.tracker.active['reps'] if r.tracker.active else 0),
                         workout_state=row.get('state', 'IDLE'), rest_s=row.get('rest_s', 0),
                         elapsed_s=row.get('t', 0), history=list(self.history), sets=sets)
 
@@ -135,8 +157,24 @@ def handler(state):
                 with state.lock:
                     if state.status!='LIVE':raise ValueError('Start live hardware streaming first')
                     if not isinstance(data,dict):raise ValueError('Invalid request')
+                    if state.manual is not None:
+                        action=data.get('action')
+                        if state.automatic_mode:
+                            if action not in ('start_workout','end_workout'):raise ValueError('Use Start workout or End workout')
+                            if action=='start_workout' and state.manual.running:raise ValueError('Workout already running')
+                            if action=='end_workout' and not state.manual.running:raise ValueError('No workout running')
+                        elif action not in ('start_set','end_set','end_workout'):raise ValueError('Use Start set, End set, or End workout')
+                        if state.pending_actions:raise ValueError('Previous command is still pending')
+                        if action=='start_set' and state.manual.active is not None:raise ValueError('End the current set first')
+                        if action=='end_set' and state.manual.active is None:raise ValueError('No active set')
+                    if state.manual is not None:
+                        summary=copy.deepcopy(state.manual)
+                        if action=='end_workout':summary.command(action)
+                        data['detected_workout']=summary.snapshot()
+                        data['processing']=state.config.label
                     data.update(kind='recording_control',session=state.receiver.session,id=uuid.uuid4().hex)
                     state.commands.put_nowait(data)
+                    if state.manual is not None:state.pending_actions[data['id']]=data['action']
                 body=json.dumps(dict(queued=True,id=data['id'])).encode();self.send_response(202)
             except (ValueError,queue.Full) as exc:
                 body=json.dumps(dict(error=str(exc))).encode();self.send_response(400)
@@ -173,7 +211,7 @@ def main():
     except ValueError as exc:
         parser.error(str(exc))
     print("Processing: " + config.label, flush=True)
-    state, stop = State(config), threading.Event()
+    state, stop = State(config,automatic=True), threading.Event()
     try:
         server = ThreadingHTTPServer(('127.0.0.1', args.web_port), handler(state))
     except OSError as exc:

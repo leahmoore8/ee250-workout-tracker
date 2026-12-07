@@ -108,8 +108,8 @@ void app_main(void)
     // Accelerometer range: +/- 2g
     mpu_write(ACCEL_CONFIG, 0x00);
 
-    // Gyroscope range: +/- 250 degrees/sec
-    mpu_write(GYRO_CONFIG, 0x00);
+    // Gyroscope range: +/- 500 degrees/sec; avoid clipped curl peaks.
+    mpu_write(GYRO_CONFIG, 0x08);
 
     // Enable internal low-pass filtering
     mpu_write(CONFIG, 0x03);
@@ -151,9 +151,9 @@ void app_main(void)
         // Bytes 6 and 7 contain temperature data
 
         // Convert angular velocity to degrees/sec
-        float gx = combine_bytes(raw[8], raw[9]) / 131.0f;
-        float gy = combine_bytes(raw[10], raw[11]) / 131.0f;
-        float gz = combine_bytes(raw[12], raw[13]) / 131.0f;
+        float gx = combine_bytes(raw[8], raw[9]) / 65.5f;
+        float gy = combine_bytes(raw[10], raw[11]) / 65.5f;
+        float gz = combine_bytes(raw[12], raw[13]) / 65.5f;
 
         long long timestamp_ms = esp_timer_get_time() / 1000;
 

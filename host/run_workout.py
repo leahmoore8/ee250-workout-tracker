@@ -8,7 +8,8 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     g=p.add_mutually_exclusive_group(required=True);g.add_argument('--port');g.add_argument('--demo',action='store_true')
     p.add_argument('--mqtt-port',type=int,default=1883);p.add_argument('--web-port',type=int,default=8000)
-    p.add_argument('--axis',default='gx_dps',choices=('gx_dps','gy_dps','gz_dps'))
+    p.add_argument('--axis',default='gy_dps',choices=('gx_dps','gy_dps','gz_dps'))
+    p.add_argument('--sign',type=int,choices=(-1,1),default=-1)
     p.add_argument('--gyro-bias',type=float,nargs=3,default=(0,0,0))
     p.add_argument('--stationary-baseline',action='store_true',help='Learn a frozen per-pose acceleration reference after 5 stationary seconds; PPG only')
     p.add_argument('--oled-hr',action='store_true')
@@ -40,7 +41,7 @@ def main():
                     if time.monotonic()>deadline:raise RuntimeError('Broker did not start')
                     time.sleep(.1)
             bias=list(map(str,a.gyro_bias if not a.demo else (0,0,0)))
-            dashboard=subprocess.Popen([sys.executable,str(root/'dashboard.py'),'--port',str(a.mqtt_port),'--web-port',str(a.web_port),'--axis',a.axis,'--gyro-bias',*bias]);processes.append(dashboard)
+            dashboard=subprocess.Popen([sys.executable,str(root/'dashboard.py'),'--port',str(a.mqtt_port),'--web-port',str(a.web_port),'--axis',a.axis,'--sign',str(a.sign),'--gyro-bias',*bias]);processes.append(dashboard)
             url=f'http://127.0.0.1:{a.web_port}'
             deadline=time.monotonic()+8
             while True:

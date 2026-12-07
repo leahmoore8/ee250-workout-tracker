@@ -1,0 +1,16 @@
+{
+  "imu_samples": 6250,
+  "ppg_samples": 6263,
+  "duration_s": 124.98,
+  "imu_interval_ms": [
+    20.0,
+    20.0,
+    20.0,
+    20.0
+  ],
+  "ppg_gaps": 0,
+  "display_acknowledgments": 63,
+  "ack_span_s": 124.59732758300379,
+  "status": "COMPLETE",
+  "hardware_display_visual_confirmation": "User said yes I think so for independent WAITING/TEST; dynamic workout still to verify"
+}

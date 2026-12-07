@@ -39,7 +39,20 @@ class DashboardTests(unittest.TestCase):
         for m in messages():s.accept(m,0)
         s.accept(m,1)
         self.assertEqual(s.snapshot()['samples'],4500)
-        self.assertLessEqual(len(s.snapshot()['history']),250)
+        self.assertLessEqual(len(s.snapshot()['history']),1100)
 
 
 if __name__=='__main__':unittest.main()
+
+class ManualDashboardTests(unittest.TestCase):
+    def test_acknowledged_controls_gate_counts(self):
+        s=State(manual=True)
+        for m in messages():
+            m['recording']={'state':'recording'}
+            if m['seq']==0:s.pending_actions['start']='start_set';m['recording']['command_id']='start'
+            if m['seq']==2000:s.pending_actions['end']='end_workout';m['recording']['command_id']='end'
+            s.accept(m,m['t_us']/1e6)
+        snap=s.snapshot()
+        self.assertEqual(snap['total_reps'],10)
+        self.assertTrue(snap['workout']['ended'])
+        self.assertEqual(snap['completed_sets'],1)

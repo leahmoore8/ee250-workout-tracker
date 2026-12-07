@@ -14,6 +14,19 @@ class DashboardRecording:
         self.seen.add(ident)
         try:
             action=c.get('action')
+            requested=action
+            if action=='start_workout':
+                action='start'
+            elif action=='start_set':
+                if self.trial:
+                    self.trial.marker('e');self.status.update(command_id=ident,error=False);return
+                action='start'
+            elif action=='end_set':
+                if not self.trial:raise ValueError('No workout recording')
+                self.trial.marker('r');self.status.update(command_id=ident,error=False);return
+            elif action=='end_workout':
+                if self.trial:self.trial.recorder.meta['detected_workout']=c.get('detected_workout',{})
+                action='stop'
             if action=='start':
                 if self.trial:raise ValueError('Already recording')
                 if source!='mpu6050':raise ValueError('Recording buttons require live hardware')
@@ -21,14 +34,16 @@ class DashboardRecording:
                 exercise=c.get('exercise','curls');reps=c.get('reps',10)
                 if exercise not in ('curls','squats','stationary') or type(reps)!=int or not 0<=reps<=999:raise ValueError('Invalid exercise/planned count')
                 prefix=prefix_for(self.folder,participant,label,exercise,reps)
-                r=Recorder(prefix,dict(participant=participant,session=label,exercise=exercise,planned_reps=reps,source=source,bridge_session=session,serial_mode='dashboard_capture_no_extra_serial_writes',calibration='none; raw values'))
+                r=Recorder(prefix,dict(participant=participant,session=label,exercise=exercise,planned_reps=reps,source=source,bridge_session=session,processing=c.get('processing'),planned_reps_note='0 means unspecified for dashboard workouts',serial_mode='dashboard_capture_no_extra_serial_writes',calibration='none; raw values'))
                 self.trial=Trial(r);self.trial.marker('start');self.status=dict(state='recording',path=str(prefix),detail='Recording raw IMU and PPG')
             elif action=='stop':self.stop()
             elif action=='mark':
                 if not self.trial:raise ValueError('Start recording first')
                 self.trial.marker(c.get('marker',''))
             else:raise ValueError('Unknown recording action')
+            if requested=='start_set' and self.trial:self.trial.marker('e')
             self.status['command_id']=ident
+            self.status['error']=False
         except Exception as exc:self.status.update(detail=str(exc),command_id=ident,error=True)
     def sample(self,line):
         if self.trial:

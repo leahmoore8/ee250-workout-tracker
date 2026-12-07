@@ -18,3 +18,7 @@ __pycache__/
 .venv/
 # Personal recovery copies; kept locally
 archive/local_backups/
+
+# Local archived-data compatibility link and generated submission exports
+/data/labeled
+/submission/*.zip

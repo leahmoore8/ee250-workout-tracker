@@ -23,9 +23,11 @@ def display_command(data,session,previous,experimental_hr=False):
     if any(type(v)!=int or v<0 for v in values) or values[0]>99 or values[1]>99 or values[2]>5999: raise ValueError('Display value out of bounds')
     hr=0
     candidate=data.get('hr',{})
-    if experimental_hr and isinstance(candidate,dict) and candidate.get('status')=='candidate_unvalidated':
+    if experimental_hr and isinstance(candidate,dict) and candidate.get('status') in ('candidate_unvalidated','averaged_unvalidated','held_average'):
         bpm=candidate.get('bpm')
         if type(bpm) in (int,float) and math.isfinite(bpm) and 40<=bpm<=180:hr=round(bpm)
+    if isinstance(candidate,dict) and candidate.get('status') in ('averaged_unvalidated','held_average') and experimental_hr:
+        return f"DISPLAY2,{state},{values[0]},{values[1]},{values[2]},{hr},{int(data.get('source')=='synthetic')},{int(candidate.get('status')=='held_average')}\n",seq
     return f"DISPLAY1,{state},{values[0]},{values[1]},{values[2]},{hr},{int(data.get('source')=='synthetic')}\n",seq
 
 def demo_rows(path):
@@ -81,7 +83,7 @@ def main():
             device.readline() # discard one possibly partial boundary line
             display=DisplayLink(device,a.display)
             lines=iter(lambda:device.readline().decode('ascii',errors='replace'),None)
-        pending=[]; estimator=LivePPG(a.gyro_bias,accel_scale=a.accel_scale,policy=a.ppg_policy,stationary_baseline=a.stationary_baseline)
+        pending=[]; estimator=LivePPG(a.gyro_bias,accel_scale=a.accel_scale,policy=a.ppg_policy,stationary_baseline=a.stationary_baseline,average_display=True)
         def send(data):
             info=client.publish(TOPIC,json.dumps(data,allow_nan=False),qos=1,retain=False)
             if info.rc: raise RuntimeError('Publish queue unavailable')

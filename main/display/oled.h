@@ -10,6 +10,7 @@ typedef struct {
     oled_state_t state;
     unsigned set, reps, rest_seconds;
     int heart_rate; // <=0 means unavailable, rendered as --
+    bool heart_rate_held; // retained historical average, not a fresh estimate
     bool test_data; // visibly labels example metrics
 } oled_metrics_t;
 esp_err_t oled_probe(i2c_master_bus_handle_t bus);

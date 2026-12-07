@@ -18,7 +18,7 @@ def pulse(x,y,color):
  ax.plot([x-32,x-15,x-7,x,x+9,x+16,x+32],[y,y,y-10,y+17,y-21,y,y],color=color,lw=3)
 def screen(x,y,color):
  box(x-43,y-28,86,56,color,lw=2);ax.plot([x,x],[y+28,y+40],color=color,lw=2);ax.plot([x-22,x+22],[y+40,y+40],color=color,lw=2)
-txt(70,55,'SMART WORKOUT TRACKER',13,purple,True,'left');txt(70,104,'Sense. Count. Display.',32,ink,True,'left')
+txt(70,55,'SET - WORKOUT TRACKER',13,purple,True,'left');txt(70,104,'Sense. Count. Display.',32,ink,True,'left')
 box(40,175,520,590,'#eee9f5','#f6f3fa',0);box(600,175,960,590,'#edf2f8','#f2f5fa',0)
 txt(70,207,'WEARABLE',13,purple,True,'left');txt(630,207,'LAPTOP',13,blue,True,'left')
 # Physical sensors and microcontroller
@@ -39,13 +39,13 @@ for x,label,color in [(755,'Bridge',purple),(912,'Broker',blue),(1067,'Tracker',
 arrow((787,390),(880,390),blue);arrow((944,390),(1035,390),blue)
 txt(912,489,'Reps · sets · rest · HR estimate*',15,muted)
 # Visible output
-arrow((1145,420),(1230,420),blue);box(1230,310,280,220,coral);screen(1370,370,coral);txt(1370,449,'Live dashboard',20,ink,True);txt(1370,489,'View · record · label',14,muted)
+arrow((1145,420),(1230,420),blue);box(1230,310,280,220,coral);screen(1370,370,coral);txt(1370,449,'Live dashboard',20,ink,True);txt(1370,489,'View · start · end workout',14,muted)
 # Recording and return path
 box(775,595,280,125,blue);txt(915,635,'Saved recordings',19,ink,True);txt(915,676,'Raw IMU + PPG · labels',14,muted);arrow((912,530),(912,595),blue)
 box(330,595,190,125,purple);txt(425,635,'Wrist OLED',18,ink,True);txt(425,676,'Reps · rest · HR*',13,muted);arrow((425,505),(425,595),purple)
 # Return metrics travel back over USB, then existing I2C to OLED.
 ax.plot([680,600,600,520],[490,490,550,550],color=purple,lw=2.6);arrow((520,550),(490,505),purple)
 txt(628,580,'Live metrics',12,purple)
-txt(70,814,'* HR is experimental and shown only when signal checks pass; otherwise “--”.',14,muted,ha='left')
+txt(70,814,'* HR averages accepted estimates; the last average is retained when fresh estimates are unavailable.',14,muted,ha='left')
 txt(70,852,'I²C connects the wearable components. USB links the wearable and laptop. MQTT runs locally.',12,muted,ha='left')
 for ext in ('pdf','svg','png'):fig.savefig(O/f'system_overview.{ext}',dpi=180,facecolor='white')
