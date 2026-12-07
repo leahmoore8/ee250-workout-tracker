@@ -70,7 +70,7 @@ data/: six selected evidence files and provenance notes.
 ## Limitations And Display Behavior
 Curl processing is mounting-dependent. Squat counting is not established. HR uses quality-screened optical windows and a rolling ten-second average of accepted estimates. Rejected estimates are excluded; the previous average remains displayed during motion or missing contact. The simplified UI does not identify held readings, but held/status/age are retained in API/MQTT metadata. Before an accepted estimate, HR is --. Disconnected streams clear displayed HR. This is not continuous validated exercise HR, a medical device, SpO2 measurement, or readiness advice. Stationary acceleration normalization is not a full multi-orientation calibration. I2C faults can require inspecting wiring and restarting. OLED write failure degrades to read-only acquisition.
 
-## Ai Acknowledgment
+## AI Acknowledgment
 ChatGPT/OpenAI Codex assisted source code, debugging, tests, documentation and diagrams. The team assembled hardware, collected real recordings and performed physical tests. Both authors are responsible for explaining the implementation and its limitations.
 
 
@@ -80,7 +80,7 @@ ChatGPT/OpenAI Codex assisted source code, debugging, tests, documentation and d
 - tests/: 16 regression modules and tests/run_tests.py.
 - docs/diagrams/: graphical system overview and its generator.
 - data/: selected raw evidence and plots; new dashboard recordings are created here automatically.
-- submission/: generated source ZIP; add the final report/video link separately.
+- EE250_Final_Project_Submission.zip: source submission archive; provide the final report and video link separately.
 
 ## Selected data and provenance
 - real_curls_02.csv and real_reps_x_calibrated.png: earlier nominal ten-curl calibration recording. Plot uses the earlier x-axis mounting; this is not independent validation of the current y-axis setup.
